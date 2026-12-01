@@ -140,6 +140,28 @@ nav.side .menu { display: none; }
 /* Phone on its side (iPhone Duo folded: 678 x 466): the top bar scrolls
    away instead of taking a sixth of the screen. */
 @media (max-height: 520px) and (max-width: 940px) { nav.side { position: static; } }
+/* A status strip down one side (iPhone Duo unfolded, on its side): the
+   strip turns menu colour from top to bottom so the white clock always
+   shows, and holds shortcuts below the status icons (they take about the
+   top 100px). The page already keeps its content clear of the strip. */
+nav.rail { display: none; }
+html.strip-r nav.rail, html.strip-l nav.rail {
+  display: flex; flex-direction: column; align-items: center; gap: .15rem;
+  position: fixed; top: 0; bottom: 0; z-index: 21; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+  background: var(--nav-bg); padding: 7rem 0 calc(.5rem + var(--sa-b));
+}
+html.strip-r nav.rail { right: 0; width: var(--sa-r); }
+html.strip-l nav.rail { left: 0; width: var(--sa-l); }
+nav.rail a, nav.rail button.more {
+  display: flex; flex-direction: column; align-items: center; gap: .15rem; width: calc(100% - .7rem); flex: none;
+  padding: .4rem 0 .35rem; border-radius: 9px; border: 0; background: none; color: var(--nav-text);
+  font-family: inherit; font-size: .64rem; font-weight: 600; line-height: 1.1; text-decoration: none; letter-spacing: .01em;
+}
+nav.rail .ico { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+nav.rail button.more .ico { stroke-width: 3; }
+nav.rail a:hover, nav.rail button.more:hover { background: var(--nav-hover); color: #fff; }
+nav.rail a.active { background: var(--nav-active); color: #fff; }
+nav.rail a.active .ico { stroke: var(--nav-ico); }
 /* Fingers need bigger targets than a mouse. */
 @media (pointer: coarse) {
   nav.side.open .links a { min-height: 2.6rem; }
