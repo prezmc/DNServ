@@ -352,6 +352,13 @@ step('dashboard shows the lookups', async () => {
   assert.equal(devices, 1, 'one device on the map');
   await page.getByRole('button', { name: 'All devices' }).click();
   await until('the full map', async () => (await page.locator('.flow-focus').count()) === 0);
+  // Back on all devices, the card is as tall as what it shows: the
+  // device's profile is gone, so no gap is left below the map.
+  const fit = await page.locator('.d-flow').evaluate(c => {
+    const kids = [...c.children].map(k => k.getBoundingClientRect().bottom);
+    return { gap: Math.round(c.getBoundingClientRect().bottom - Math.max(...kids)), min: c.style.minHeight };
+  });
+  assert.ok(fit.gap < 40, 'no gap under the map after All devices: ' + JSON.stringify(fit));
 });
 
 // The dashboard redraws itself every 5 seconds (charts and lists every
