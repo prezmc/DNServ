@@ -180,8 +180,7 @@ Everything DNServ does today, in more detail than the README.
   tablet held upright (iPad Pro 11"), and the full wide layout on larger
   tablets. Upright tablets and opened foldables get the menu as a top bar.
   The dashboard also installs as a home screen app on iPhone, iPad and
-  Android, full screen and clear of the camera and home bar, with menu
-  shortcuts in a side status strip (iPhone Duo on its side; see
+  Android, full screen and clear of the camera and home bar (see
   [sign-in](sign-in.md#on-your-phone-or-tablets-home-screen)).
 - **Dashboard numbers.** Top domains lists only lookups that got answers
   (blocked ones are in Top blocked). The cache hit rate counts only

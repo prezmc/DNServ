@@ -609,7 +609,7 @@ step('a viewer signs in, sets up two-factor and can only look', async () => {
     await vp.locator('input[type=checkbox]').check();
     await vp.getByRole('button', { name: 'Continue' }).click();
     await vp.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
-    const nav = await vp.locator('nav.side').innerText();
+    const nav = await vp.locator('nav').innerText();
     for (const hidden of ['Blocklists', 'Custom rules', 'Upstream', 'General', 'Users', 'Servers', 'Backups', 'Query log', 'Audit log']) assert.ok(!nav.includes(hidden), 'viewer menu has ' + hidden);
     assert.equal(await vp.locator('.d-check').getByRole('button', { name: 'Block', exact: true }).count(), 0, 'viewer gets no Block button');
     // The API refuses changes too, not just the menu.
@@ -635,48 +635,6 @@ step('pages fit a phone screen', async () => {
     }
   } finally {
     await page.setViewportSize({ width: 1280, height: 900 });
-  }
-});
-
-// A phone with its clock and signal in a strip down one side (iPhone Duo
-// unfolded, on its side) gets menu shortcuts in that strip. Browsers
-// here have no safe areas, so the test sets the inset variables itself.
-step('a side status strip holds menu shortcuts', async () => {
-  const ctx = await browser.newContext({ viewport: { width: 890, height: 626 }, storageState: await context.storageState(), bypassCSP: true });
-  const insets = async (p, l, r) => p.evaluate(([l, r]) => {
-    let s = document.getElementById('sa-test');
-    if (!s) { s = document.createElement('style'); s.id = 'sa-test'; document.head.appendChild(s); }
-    s.textContent = ':root{--sa-l:' + l + 'px!important;--sa-r:' + r + 'px!important}';
-    window.dispatchEvent(new Event('resize'));
-  }, [l, r]);
-  try {
-    const p = await ctx.newPage();
-    await p.goto(node.url + '#/');
-    await p.getByRole('heading', { name: 'Dashboard' }).first().waitFor();
-    const rail = p.getByRole('navigation', { name: 'Shortcuts' });
-    assert.equal(await rail.isVisible(), false, 'no strip, no shortcuts');
-    await insets(p, 0, 79);
-    await rail.waitFor();
-    const box = await rail.boundingBox();
-    // (A desktop browser keeps room for its scrollbar at the right edge.)
-    assert.ok(box.x + box.width > 890 - 20, 'shortcuts sit in the right strip');
-    assert.equal(Math.round(box.width), 79);
-    assert.ok(await rail.getByRole('link', { name: /Home/ }).getAttribute('aria-current'), 'Home is marked as the page shown');
-    await rail.getByRole('link', { name: /Queries/ }).click();
-    await p.getByRole('heading', { name: 'Query log' }).first().waitFor();
-    await rail.getByRole('button', { name: /More/ }).click();
-    await p.locator('#navlinks').getByRole('link', { name: 'Backups & restore' }).waitFor();
-    // Content stays clear of the strip: nothing in main reaches into it.
-    const over = await p.evaluate((x) => [...document.querySelectorAll('main *')].some(e => e.getBoundingClientRect().right > x + 1), box.x);
-    assert.equal(over, false, 'page content runs under the shortcuts');
-    // A notched iPhone on its side has insets on both sides: no shortcuts.
-    await insets(p, 59, 59);
-    await rail.waitFor({ state: 'hidden' });
-    await insets(p, 79, 0);
-    await rail.waitFor();
-    assert.equal(Math.round((await rail.boundingBox()).x), 0, 'shortcuts sit in the left strip');
-  } finally {
-    await ctx.close();
   }
 });
 
