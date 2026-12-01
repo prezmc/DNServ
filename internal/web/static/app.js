@@ -1143,6 +1143,16 @@ function holdHeights(dash) {
   }
 }
 
+// dashRelease lets a part shrink at its next redraw: for when the user
+// changed what it shows (the traffic map back on all devices), rather
+// than a refresh that should keep the page still.
+function dashRelease(key) {
+  const dash = document.querySelector('.dash');
+  if (!dash) return;
+  if (dash.__held) delete dash.__held[key];
+  dash.querySelectorAll('.' + key).forEach(el => { el.style.minHeight = ''; });
+}
+
 // dashAnchor is the part being read: the one under the pointer, else the
 // one a third of the way down the screen, else the first one in view.
 let dashPointer = null;
@@ -3173,8 +3183,10 @@ async function dashboardFlow(box, range, opts) {
     const q = new URLSearchParams({ ...(dev ? { device: dev.key } : {}), ...(range === '24h' ? {} : { range }) }).toString();
     return '#/traffic' + (q ? '?' + q : '');
   };
+  // A map the user changed (another device, grouping or category) may
+  // be shorter than the one before: its card shrinks to fit.
   const focus = (dev) => {
-    st.device = dev; st.sel = '';
+    st.device = dev; st.sel = ''; st.changed = true;
     if (opts.page) { history.replaceState(null, '', pageHash(dev)); shownHash = location.hash; }
     dashboardFlow(box, range, opts);
   };
@@ -3195,13 +3207,13 @@ async function dashboardFlow(box, range, opts) {
   const hideTip = () => { tip.hidden = true; };
   const detail = h('div', { class: 'flow-detail' });
   const kindBoxes = FLOW_KINDS.map(([k, label, tip]) => h('label', { class: 'chip', title: tip },
-    h('input', { type: 'checkbox', checked: st.kinds[k], onchange: (e) => { st.kinds[k] = e.target.checked; draw(); } }),
+    h('input', { type: 'checkbox', checked: st.kinds[k], onchange: (e) => { st.kinds[k] = e.target.checked; redo(); } }),
     h('span', { class: 'dot flow-k-' + k }), label));
   const groupSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Group sites by' }, [['company', 'By company', 'Sites grouped by the company that runs them'], ['category', 'By category', 'Sites grouped by what they are used for: social media, streaming, gaming and so on. Click a category to see its apps and sites.'],
     ...(data.geo ? [['country', 'By country', 'Sites grouped by the country their address is in (location data by DB-IP). Big sites often answer from a server near you, so this shows where the servers are, not who runs them.']] : [])].map(([k, label, title]) =>
-    h('button', { type: 'button', title, 'aria-pressed': String(st.group === k), onclick: () => { if (st.group !== k) { st.group = k; st.open = ''; st.sel = ''; flowGroup(k); dashboardFlow(box, range, opts); } } }, label)));
+    h('button', { type: 'button', title, 'aria-pressed': String(st.group === k), onclick: () => { if (st.group !== k) { st.group = k; st.open = ''; st.sel = ''; st.changed = true; flowGroup(k); dashboardFlow(box, range, opts); } } }, label)));
   // openCat breaks a category into its apps and sites, or ('') puts it back.
-  const openCat = (c) => { st.open = c; st.sel = ''; dashboardFlow(box, range, opts); };
+  const openCat = (c) => { st.open = c; st.sel = ''; st.changed = true; dashboardFlow(box, range, opts); };
   // The device search: type part of a name or address (letters in order,
   // like the Query log's device filter) to map just that device.
   const picker = data.devices && options.length > 1 ? combo({ options, value: st.device ? st.device.key : '', label: 'Show one device', placeholder: 'Find a device…', class: 'dev flow-pick',
@@ -3227,6 +3239,9 @@ async function dashboardFlow(box, range, opts) {
     wrap, detail);
 
   const byId = Object.fromEntries((data.nodes || []).map(n => [n.id, n]));
+  // redo redraws after a click on the map, letting its card shrink when
+  // a device's profile or a selection closes.
+  function redo() { dashRelease('d-flow'); draw(); }
   function draw() {
     if (!data.total) { fill(area, h('p', { class: 'muted' }, st.device ? 'No lookups from this device in this period.' : 'No lookups in this period yet.')); fill(detail); return; }
     const links = data.links.filter(l => st.kinds[l.kind]);
@@ -3299,7 +3314,7 @@ async function dashboardFlow(box, range, opts) {
         hideTip();
         if (n.col === 0 && n.device && data.devices) { focus(st.device ? null : { key: n.device, label: n.label }); return; }
         if (n.group && data.group === 'category') { openCat(n.group); return; }
-        st.sel = st.sel === id ? '' : id; draw();
+        st.sel = st.sel === id ? '' : id; redo();
       };
       node.addEventListener('click', pick);
       node.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
@@ -3351,13 +3366,14 @@ async function dashboardFlow(box, range, opts) {
     }
     const prof = n.col === 0 && n.device && ql ? h('div', { class: 'dev-profile' }, h('p', { class: 'muted small' }, 'Loading this device\u2019s profile\u2026')) : null;
     fill(detail, head, acts.length ? h('p', { class: 'row flow-acts' }, acts) : null, prof,
-      h('p', { class: 'muted small' }, h('button', { type: 'button', class: 'link', onclick: () => { st.sel = ''; draw(); } }, 'Clear selection')));
+      h('p', { class: 'muted small' }, h('button', { type: 'button', class: 'link', onclick: () => { st.sel = ''; redo(); } }, 'Clear selection')));
     if (prof) deviceProfile(prof, n.device, n.label, range);
   }
 
   // The map is drawn as soon as its card is on the page (it sizes itself
   // to fit), in the same step, so the card never shows half drawn.
-  steady(() => { box.replaceChildren(card); draw(); });
+  const changed = st.changed; st.changed = false;
+  steady(() => { if (changed) dashRelease('d-flow'); box.replaceChildren(card); draw(); });
   if (!box.flowWatch) {
     box.flowWatch = true;
     let t = 0;
