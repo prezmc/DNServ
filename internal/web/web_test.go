@@ -23,7 +23,16 @@ func TestHandler(t *testing.T) {
 			t.Errorf("%s: CSP %q", path, csp)
 		}
 	}
+	// The home screen app needs its manifest, with the right type.
 	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/manifest.webmanifest", nil))
+	if ct := rec.Header().Get("Content-Type"); rec.Code != 200 || ct != "application/manifest+json" || !strings.Contains(rec.Body.String(), `"standalone"`) {
+		t.Errorf("manifest: HTTP %d, type %q", rec.Code, ct)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "manifest-src 'self'") {
+		t.Errorf("CSP doesn't allow the manifest: %q", csp)
+	}
+	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/../web.go", nil))
 	if strings.Contains(rec.Body.String(), "package web") {
 		t.Fatal("served a file outside the static folder")

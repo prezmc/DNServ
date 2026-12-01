@@ -87,6 +87,26 @@ could ask for them. To replace one:
    manager. Search for the domain name.
 3. Add a new passkey on each server.
 
+## On your phone or tablet's home screen
+
+The dashboard installs as a web app, so it opens full screen from its own
+icon with no browser bar.
+
+- **iPhone or iPad:** open the dashboard in Safari, tap Share, then
+  **Add to Home Screen**.
+- **Android:** open it in Chrome, open the menu, then **Add to Home screen**
+  (or **Install app**).
+
+The home screen app keeps its own sign-in, separate from the browser, so
+you sign in once more the first time you open it. Each server is its own
+app: add both if you want either to hand. Passkeys work in the app the same
+way as in the browser (they need HTTPS and the server's name, see above).
+
+The dashboard lays itself out for the screen it's on: one column on a
+phone, two side by side on a folded-out foldable such as iPhone Duo or a
+phone on its side, and the side menu moves to a top bar on a tablet held
+upright so the cards get the whole width.
+
 ## Signed-in sessions and API tokens
 
 **Your account** lists the browsers signed in to your account, and you can

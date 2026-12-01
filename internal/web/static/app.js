@@ -1280,9 +1280,19 @@ const DASH_CARDS = [
 // back then name a card without its size when it had the default, so
 // those cards keep the size they had; layouts saved since always say.
 const DASH_OLD_SIZES = { perf: 's', top: 's', check: 's' };
-// DASH_SIZES are the sizes as columns of 12: on wide screens, medium
-// screens (small and medium become half, large full) and phones (all full).
-const DASH_SIZES = { s: [4, 6, 12, 'Small'], m: [6, 6, 12, 'Medium'], l: [8, 12, 12, 'Large'], f: [12, 12, 12, 'Full width'] };
+// DASH_SIZES are the sizes as columns of 12 at each dashboard width in
+// DASH_WIDTHS: wide, medium (small and medium become half, large full),
+// two-up (only small cards share a row) and phone (all full).
+const DASH_SIZES = { s: [4, 6, 6, 12, 'Small'], m: [6, 6, 12, 12, 'Medium'], l: [8, 12, 12, 12, 'Large'], f: [12, 12, 12, 12, 'Full width'] };
+// DASH_WIDTHS are where each column of DASH_SIZES starts, in pixels of the
+// dashboard's own width. Tuned so each device gets its best fit:
+//   iPhone Duo folded, upright (466 wide)        phone
+//   iPhone Duo folded on its side (678)          two-up
+//   iPhone Duo unfolded, upright (626)           two-up, the fold in the gap
+//   iPhone Duo unfolded on its side (890)        medium
+//   iPad Pro 11" upright (834)                   medium
+//   iPad Pro 11" on its side (1210), 13" both    wide
+const DASH_WIDTHS = [920, 700, 540, 0];
 
 // dashLayout reads a saved layout ("name", "-name" hidden, "name:m" a
 // size) into the full list of cards, adding any card the layout doesn't
@@ -1323,10 +1333,16 @@ function applyDashLayout(cards, arranging) {
     applyDashLayout.sheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, applyDashLayout.sheet];
   }
-  const rule = (c, i) => { const sel = '.dash .d-' + c.name; return sel + '{order:' + (10 + i) + ';grid-column:span ' + DASH_SIZES[c.size][2] + '}' +
+  const phone = DASH_WIDTHS.length - 1;
+  const rule = (c, i) => { const sel = '.dash .d-' + c.name; return sel + '{order:' + (10 + i) + ';grid-column:span ' + DASH_SIZES[c.size][phone] + '}' +
     (c.hidden ? sel + (arranging ? '{opacity:.45}' : '{display:none}') : ''); };
-  const at = (w, k) => '@media (min-width:' + w + 'px){' + cards.map(c => '.dash .d-' + c.name + '{grid-column:span ' + DASH_SIZES[c.size][k] + '}').join('') + '}';
-  applyDashLayout.sheet.replaceSync(cards.map(rule).join('\n') + '\n' + at(900, 1) + '\n' + at(1240, 0));
+  const spans = (k, only) => cards.filter(c => !only || only.includes(c.size)).map(c => '.dash .d-' + c.name + '{grid-column:span ' + DASH_SIZES[c.size][k] + '}').join('');
+  // Narrowest first, so the widest matching width wins.
+  const at = DASH_WIDTHS.slice(0, phone).reverse().map((w, j) => '@container dash (min-width:' + w + 'px){' + spans(phone - 1 - j) + '}');
+  // A foldable that reports a hinge down the middle (the viewport segments
+  // media query) keeps medium cards to one side of it.
+  at.push('@media (horizontal-viewport-segments:2){@container dash (min-width:' + DASH_WIDTHS[phone - 1] + 'px){' + spans(1, ['m']) + '}}');
+  applyDashLayout.sheet.replaceSync(cards.map(rule).join('\n') + '\n' + at.join('\n'));
   // Cards change width with the layout, so the heights held for the old
   // one no longer apply.
   const dash = document.querySelector('.dash');
@@ -1359,7 +1375,7 @@ function dashArrange(dash, bar, done) {
         h('button', { type: 'button', class: 'secondary small', title: 'Move earlier', 'aria-label': 'Move ' + c.label + ' earlier', disabled: i === 0, onclick: () => move(c.name, i - 1) }, '←'),
         h('button', { type: 'button', class: 'secondary small', title: 'Move later', 'aria-label': 'Move ' + c.label + ' later', disabled: i === cards.length - 1, onclick: () => move(c.name, i + 1) }, '→'),
         h('div', { class: 'seg small', role: 'group', 'aria-label': 'Size of ' + c.label }, Object.entries(DASH_SIZES).map(([k, v]) =>
-          h('button', { type: 'button', title: v[3], 'aria-label': v[3], 'aria-pressed': String(c.size === k), onclick: () => { c.size = k; redraw(); } }, k === 'f' ? 'Full' : k.toUpperCase()))),
+          h('button', { type: 'button', title: v[4], 'aria-label': v[4], 'aria-pressed': String(c.size === k), onclick: () => { c.size = k; redraw(); } }, k === 'f' ? 'Full' : k.toUpperCase()))),
         h('button', { type: 'button', class: 'secondary small', onclick: () => { c.hidden = !c.hidden; redraw(); } }, c.hidden ? 'Show' : 'Hide')));
     });
   };
