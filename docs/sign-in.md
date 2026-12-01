@@ -107,6 +107,14 @@ phone, two side by side on a folded-out foldable such as iPhone Duo or a
 phone on its side, and the side menu moves to a top bar on a tablet held
 upright so the cards get the whole width.
 
+On a phone that keeps its clock and signal in a strip down one side when
+held sideways (iPhone Duo opened out), the app runs under that strip and
+puts shortcuts to the main pages in it, below the status icons; **More**
+opens the full menu. If the strip stays empty, delete the icon and add it
+to the home screen again: iPhone reads how the app shares the status bar
+only when the icon is added, so icons added before version 1.4 keep the
+old setting.
+
 ## Signed-in sessions and API tokens
 
 **Your account** lists the browsers signed in to your account, and you can
