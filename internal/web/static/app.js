@@ -913,47 +913,11 @@ function route() {
     h('button', { class: 'link', onclick: async () => { try { await api('POST', '/auth/logout'); } catch (_) { /* ignore */ } csrf = ''; ME = null; boot(); } }, 'Sign out'));
   const main = h('main', {});
   shownHash = location.hash;
-  render(h('div', { class: 'shell' }, nav, main, sideRail(r, nav, menu)));
-  sideStrip();
+  render(h('div', { class: 'shell' }, nav, main));
   document.title = r.title + ' · DNServ';
   r.page(main);
   updateNotice();
 }
-
-// RAIL is the short menu shown in a phone's side status strip.
-const RAIL = [['', 'Home'], ['queries', 'Queries'], ['analytics', 'Analytics'], ['traffic', 'Traffic'], ['security', 'Security'], ['devices', 'Devices'], ['blocklists', 'Lists']];
-
-// sideRail is a column of menu shortcuts for the strip some phones keep
-// for the clock and signal on their side when held sideways (iPhone Duo
-// unfolded). The page runs under that strip when installed on the home
-// screen; the shortcuts sit below the status icons. CSS shows it only
-// while html has the strip-l or strip-r class (see sideStrip).
-function sideRail(r, nav, menu) {
-  const items = RAIL.map(([path, label]) => ROUTES.find(x => x.path === path && x.show() && !x.hidden) && [path, label]).filter(Boolean);
-  return h('nav', { class: 'rail', 'aria-label': 'Shortcuts' },
-    items.map(([path, label]) => h('a', { href: '#/' + path, class: path === r.path ? 'active' : '', 'aria-current': path === r.path ? 'page' : null, title: ROUTES.find(x => x.path === path).title }, navIcon(path), h('span', {}, label))),
-    h('button', { type: 'button', class: 'more', 'aria-controls': 'navlinks', onclick: () => {
-      menu.click();
-      if (nav.classList.contains('open')) scrollTo({ top: 0, behavior: 'smooth' });
-    } }, svg('svg', { viewBox: '0 0 24 24', class: 'ico', 'aria-hidden': 'true' }, svg('path', { d: 'M5 12h.5M12 12h.5M19 12h.5' })), h('span', {}, 'More')));
-}
-
-// sideStrip marks a status strip down one side: a wide safe-area inset on
-// that side only. (A notched iPhone on its side has equal insets on both
-// sides, with the camera in the middle, so it gets no shortcuts.)
-function sideStrip() {
-  const p = document.createElement('div');
-  p.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;width:var(--sa-l);height:var(--sa-r)';
-  document.body.appendChild(p);
-  const l = p.offsetWidth, r = p.offsetHeight;
-  p.remove();
-  const c = document.documentElement.classList;
-  c.toggle('strip-r', r >= 40 && l < 20 && innerHeight >= 360);
-  c.toggle('strip-l', l >= 40 && r < 20 && innerHeight >= 360);
-}
-window.addEventListener('resize', sideStrip);
-window.addEventListener('orientationchange', () => setTimeout(sideStrip, 300));
-document.addEventListener('DOMContentLoaded', sideStrip);
 
 // updateNotice marks the Updates menu entry when a newer version is out.
 // It asks at most every 10 minutes (the servers check the registry every

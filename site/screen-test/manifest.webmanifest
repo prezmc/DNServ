@@ -1,2 +1,0 @@
-{ "name": "Screen test", "short_name": "Screen test", "id": "./", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#12324a", "theme_color": "#0a0a09",
-  "icons": [{ "src": "../apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }] }
