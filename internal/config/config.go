@@ -68,6 +68,9 @@ type DNSConfig struct {
 type TLSConfig struct {
 	// DoTListen addresses for DNS over TLS (usually ":853"). Empty disables.
 	DoTListen []string `yaml:"dot_listen"`
+	// DoQListen addresses for DNS over QUIC (RFC 9250, usually ":853" on
+	// UDP). Empty disables.
+	DoQListen []string `yaml:"doq_listen"`
 	// DoHListen addresses for DNS over HTTPS (usually ":443"). Empty disables.
 	DoHListen []string `yaml:"doh_listen"`
 	// DoHPath is the URL path for DoH queries.
@@ -88,7 +91,7 @@ type UpstreamConfig struct {
 	//   "tunnel"    recursive, with outbound traffic over a VPN tunnel.
 	Mode string `yaml:"mode"`
 	// Servers, failing over on error. Schemes: https:// (DoH), tls:// (DoT),
-	// udp://, tcp://.
+	// quic:// (DoQ), udp://, tcp://.
 	Servers []string `yaml:"servers"`
 	// Strategy is how Servers are picked: "fastest" (lowest measured
 	// answer time, the default), "in_order" (first listed, the rest as
@@ -256,6 +259,7 @@ func Default() Config {
 			RateLimit: 0,
 			TLS: TLSConfig{
 				DoTListen: []string{":853"},
+				DoQListen: []string{":853"},
 				DoHListen: []string{":443"},
 				DoHPath:   "/dns-query",
 				Hostnames: []string{"dnserv.local"},
@@ -520,9 +524,9 @@ func validateUpstream(s string) error {
 		return err
 	}
 	switch u.Scheme {
-	case "https", "tls", "udp", "tcp":
+	case "https", "tls", "quic", "udp", "tcp":
 	default:
-		return fmt.Errorf("unsupported scheme %q (use https, tls, udp or tcp)", u.Scheme)
+		return fmt.Errorf("unsupported scheme %q (use https, tls, quic, udp or tcp)", u.Scheme)
 	}
 	if u.Host == "" {
 		return errors.New("missing host")
