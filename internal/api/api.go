@@ -92,6 +92,8 @@ type API struct {
 	// VirusTotal looks up domains on request with the owner's key (nil:
 	// unavailable).
 	VirusTotal *virustotal.Client
+	// Export, when set, is this node's query exporter (syslog, HTTP).
+	Export Exporter
 	// Backups makes and stores this node's backups (nil: downloads and
 	// stored backups are unavailable, as in tests).
 	Backups *backup.Manager
@@ -238,6 +240,7 @@ func (a *API) Handler() http.Handler {
 	a.clusterRoutes(m)
 	a.backupRoutes(m)
 	a.analyticsRoutes(m)
+	a.exportRoutes(m)
 	a.importRoutes(m)
 
 	// Status and audit.

@@ -820,6 +820,55 @@ function usageAsk() {
 }
 
 // usageCard is the Settings section for the same choice.
+// exportCard sets where every query is also sent: a syslog server, a web
+// address taking JSON lines, or both.
+function exportCard(ex) {
+  const on = !!(ex.syslog || ex.url);
+  const st = ex.stats || {};
+  const read = (f) => {
+    const out = { syslog: val(f, 'xsys').trim(), syslog_proto: f.elements.xproto.value, url: val(f, 'xurl').trim(),
+      header: val(f, 'xhdr').trim(), only: f.elements.xonly.checked ? 'blocked' : '' };
+    const tok = val(f, 'xtok').trim();
+    if (tok) out.token = tok;
+    return out;
+  };
+  const result = h('p', { class: 'small' });
+  const f = form({}, [
+    h('p', { class: 'muted' }, 'Send a copy of every query, as it’s answered, to your own log system: a syslog server, or a web address that takes JSON lines (Vector, Fluent Bit, Logstash, Graylog, Splunk, Loki through an agent). Each server sends its own queries. This sends who looked up what off this server, so only admins can set it.'),
+    h('label', { for: 'xsys' }, 'Syslog server'),
+    h('div', { class: 'row' },
+      h('input', { id: 'xsys', name: 'xsys', type: 'text', value: ex.syslog || '', placeholder: '192.168.1.30:514', spellcheck: 'false', autocapitalize: 'off' }),
+      h('select', { name: 'xproto', 'aria-label': 'Syslog protocol' }, ['udp', 'tcp'].map(p => h('option', { value: p, selected: ex.syslog_proto === p }, p.toUpperCase())))),
+    h('p', { class: 'muted small' }, 'RFC 5424 messages from app “dnserv”, with the query as JSON. Blocked lookups are sent as notice, the rest as info.'),
+    h('label', { for: 'xurl' }, 'Web address'),
+    h('input', { id: 'xurl', name: 'xurl', type: 'url', value: ex.url || '', placeholder: 'https://logs.example/ingest', spellcheck: 'false', autocapitalize: 'off' }),
+    h('p', { class: 'muted small' }, 'Gets a POST every couple of seconds with one JSON object per line: time, node, client, name, type, result, rcode, ms, rule, list, upstream.'),
+    h('div', { class: 'row' },
+      h('div', {}, h('label', { for: 'xhdr' }, 'Header (optional)'), h('input', { id: 'xhdr', name: 'xhdr', type: 'text', value: ex.header || '', placeholder: 'Authorization', spellcheck: 'false', autocapitalize: 'off' })),
+      h('div', {}, h('label', { for: 'xtok' }, ex.token_set ? 'Replace the token' : 'Token (optional)'), h('input', { id: 'xtok', name: 'xtok', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: ex.token_set ? 'Saved; leave empty to keep' : 'Bearer …' }))),
+    ex.token_set ? h('p', { class: 'small' }, h('span', { class: 'badge ok' }, 'Token saved'), ' ', h('button', { class: 'link', type: 'button', onclick: async () => {
+      try { await api('PUT', '/export', Object.assign(read(f), { token: '' })); toast('Token removed'); route(); } catch (e) { toast(e.message, 'err'); }
+    } }, 'Remove token')) : null,
+    h('p', { class: 'muted small' }, 'The token is shared with your other servers and never shown again. It isn’t part of backups.'),
+    h('label', { class: 'inline' }, h('input', { type: 'checkbox', name: 'xonly', checked: ex.only === 'blocked' }), h('span', {}, 'Only blocked lookups')),
+    on ? h('p', { class: 'muted small' }, 'This server has sent ' + fmtNum(st.sent || 0) + ' queries' + (st.last_sent ? ', last ' + new Date(st.last_sent).toLocaleTimeString() : '') + '.' +
+      (st.dropped ? ' ' + fmtNum(st.dropped) + ' couldn’t be queued.' : '') + (st.failed ? ' ' + fmtNum(st.failed) + ' failed to send.' : '')) : null,
+    on && st.last_error ? msg('warn', 'Last problem: ' + st.last_error) : null,
+    result,
+    h('div', { class: 'actions' },
+      h('button', { class: 'primary', type: 'submit' }, 'Save'),
+      h('button', { type: 'button', onclick: async () => {
+        result.textContent = 'Sending a test query…'; result.className = 'small muted';
+        try { await api('POST', '/export/test', read(f)); result.textContent = 'Sent. Look for test.dnserv.invalid in your logs.'; result.className = 'small ok-text'; }
+        catch (e) { result.textContent = e.message; result.className = 'small warn-text'; }
+      } }, 'Send a test'),
+      on ? h('button', { type: 'button', class: 'danger', onclick: async () => {
+        try { await api('PUT', '/export', { syslog: '', url: '' }); toast('Query export turned off'); route(); } catch (e) { toast(e.message, 'err'); }
+      } }, 'Turn off') : null),
+  ], async (fm) => { await api('PUT', '/export', read(fm)); toast('Saved'); route(); });
+  return h('div', { class: 'card' }, h('h2', {}, 'Send queries to your log system'), f);
+}
+
 async function usageCard() {
   let u;
   try { u = await api('GET', '/usage'); } catch (_) { return null; }
@@ -876,7 +925,7 @@ const SETTINGS_PAGES = {
   rules: ['rules'],
   upstream: ['upstream', 'cache'],
   risk: ['risk', 'geo', 'abusech', 'virustotal'],
-  general: ['timezone', 'networks', 'history', 'https', 'usage'],
+  general: ['timezone', 'networks', 'history', 'export', 'https', 'usage'],
 };
 const settingsPage = (key) => (main) => settings(main, key);
 
@@ -1815,7 +1864,10 @@ function checkDomainCard() {
 // ---------- devices ----------
 
 // deviceLabel is the friendliest name we have for a device.
-function deviceLabel(d) { return d.name || d.hostname || d.addrs[0]; }
+function deviceLabel(d) { return d.name || d.hostname || (d.addrs || [])[0] || ''; }
+// deviceAddrs lists where a device is: its addresses, the ones it was
+// recently seen at with its encrypted DNS ID, and the IDs.
+function deviceAddrs(d) { return [...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []).map(i => 'ID ' + i)].join(', '); }
 
 function deviceTable(list, opts) {
   opts = opts || {};
@@ -1824,7 +1876,7 @@ function deviceTable(list, opts) {
     h('thead', {}, h('tr', {}, h('th', {}, 'Device'), opts.groups ? h('th', {}, 'Group') : null, h('th', {}, 'Last seen'), h('th', {}, 'Queries'), h('th', {}, 'Blocked'), opts.compact ? null : h('th', {}))),
     h('tbody', {}, list.map(d => h('tr', {},
       h('td', {}, h('div', {}, can('querylog.view') ? h('a', { href: '#/queries?client=' + encodeURIComponent(d.id || d.addrs[0]) }, deviceLabel(d)) : deviceLabel(d)),
-        deviceLabel(d) !== d.addrs.join(', ') ? h('div', { class: 'muted small' }, d.name && d.hostname ? d.hostname + ' · ' : '', d.addrs.join(', ')) : null),
+        deviceLabel(d) !== deviceAddrs(d) ? h('div', { class: 'muted small' }, d.name && d.hostname ? d.hostname + ' · ' : '', deviceAddrs(d)) : null),
       opts.groups ? h('td', {}, d.group && opts.groups[d.group] ? opts.groups[d.group] : h('span', { class: 'muted' }, 'Everyone')) : null,
       h('td', { class: 'nowrap' }, d.last_seen ? ago(d.last_seen) : 'not yet'),
       h('td', {}, fmtNum(d.queries)),
@@ -1839,12 +1891,28 @@ function deviceTable(list, opts) {
 }
 
 function editDevice(d, groups) {
-  const dlg = dialog(d.id ? 'Edit device' : 'Name this device', form({}, [
+  // The device's own encrypted DNS addresses: they carry its ID, so its
+  // group follows it on any network address (Wi-Fi with private
+  // addresses, a changing lease, mobile data with allowed networks).
+  const host = location.hostname;
+  const idHelp = h('div', { class: 'muted small' });
+  const showIDs = () => {
+    const id = ((dlg && dlg.querySelector('#dids') ? dlg.querySelector('#dids').value : (d.client_ids || []).join(',')).split(/[\s,]+/).filter(Boolean)[0] || '').toLowerCase();
+    fill(idHelp, 'Letters, digits and hyphens. Set the device to use ', id ? [h('code', {}, 'https://' + host + '/dns-query/' + id), ' (DNS over HTTPS: iPhone and Mac profiles, browsers, Windows) or ',
+      h('code', {}, id + '.' + host), ' (DNS over TLS or QUIC, which needs a certificate that covers that name)'] : 'its own encrypted DNS address, shown here once you type an ID',
+      '. Its group then follows it whatever address it has.');
+  };
+  let dlg = null;
+  showIDs();
+  dlg = dialog(d.id ? 'Edit device' : 'Name this device', form({}, [
     h('label', { for: 'dname' }, 'Name'),
     h('input', { id: 'dname', name: 'name', type: 'text', value: d.name || d.hostname || '', required: true, maxlength: 64, autofocus: true }),
     h('label', { for: 'daddrs' }, 'Addresses (one per line)'),
-    h('textarea', { id: 'daddrs', name: 'addrs', spellcheck: 'false', class: 'short' }, d.addrs.join('\n')),
-    h('p', { class: 'muted small' }, 'Give the device a fixed address in your router (a DHCP reservation) so the name stays right.'),
+    h('textarea', { id: 'daddrs', name: 'addrs', spellcheck: 'false', class: 'short' }, (d.addrs || []).join('\n')),
+    h('p', { class: 'muted small' }, 'Give the device a fixed address in your router (a DHCP reservation) so the name stays right, or give it an encrypted DNS ID below.'),
+    h('label', { for: 'dids' }, 'Encrypted DNS ID (optional)'),
+    h('input', { id: 'dids', name: 'ids', type: 'text', value: (d.client_ids || []).join(', '), placeholder: 'kids-ipad', spellcheck: 'false', autocapitalize: 'off' }),
+    idHelp,
     groups.length ? [h('label', { for: 'dgroup' }, 'Group'),
       h('select', { id: 'dgroup', name: 'group' }, h('option', { value: '' }, 'Everyone (household settings)'),
         groups.map(g => h('option', { value: g.id, selected: d.group === g.id }, g.name)))] : null,
@@ -1852,13 +1920,14 @@ function editDevice(d, groups) {
       h('button', { class: 'primary', type: 'submit' }, 'Save'),
       h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancel')),
   ], async (f) => {
-    const body = { name: val(f, 'name').trim(), addrs: lines(val(f, 'addrs')) };
+    const body = { name: val(f, 'name').trim(), addrs: lines(val(f, 'addrs')), client_ids: val(f, 'ids').split(/[\s,]+/).filter(Boolean) };
     if (f.elements.group) body.group = val(f, 'group');
     if (d.id) await api('PUT', '/devices/' + d.id, body);
     else await api('POST', '/devices', body);
     dlg.close();
     route();
   }));
+  dlg.querySelector('#dids').addEventListener('input', showIDs);
   const first = dlg.querySelector('#dname');
   if (first) { first.focus(); first.select(); }
 }
@@ -1887,7 +1956,7 @@ async function devices(main) {
   const draw = () => {
     deviceSearch = search.value;
     const q = search.value.trim();
-    const shown = q ? list.map(d => ({ d, s: fuzzyFind(q, [d.name, d.hostname, ...(d.addrs || []), d.group && gnames[d.group], d.id ? null : 'unnamed']) }))
+    const shown = q ? list.map(d => ({ d, s: fuzzyFind(q, [d.name, d.hostname, ...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []), d.group && gnames[d.group], d.id ? null : 'unnamed']) }))
       .filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.d) : list;
     count.textContent = q ? shown.length + ' of ' + plural(list.length, 'device', 'devices') : plural(list.length, 'device', 'devices');
     tableBox.replaceChildren(shown.length ? deviceTable(shown, tableOpts)
@@ -2281,7 +2350,8 @@ async function queries(main) {
   let devs = [];
   try { devs = await api('GET', '/devices'); } catch (_) { /* filter still works by IP */ }
   const names = {};
-  devs.forEach(d => d.addrs.forEach(a => { if (deviceLabel(d) !== a) names[a] = deviceLabel(d); }));
+  devs.forEach(d => (d.addrs || []).forEach(a => { if (deviceLabel(d) !== a) names[a] = deviceLabel(d); }));
+  devs.forEach(d => (d.client_ids || []).forEach(i => { names['#' + i] = deviceLabel(d); }));
 
   const setHash = () => {
     const q = new URLSearchParams();
@@ -2301,7 +2371,8 @@ async function queries(main) {
     const blocked = e.result === 'blocked';
     return h('tr', {},
       h('td', { class: 'nowrap small', title: fmtTime(e.time) }, new Date(e.time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })),
-      h('td', { class: 'small' }, names[e.client] ? [names[e.client], h('div', { class: 'muted mono' }, e.client)] : h('span', { class: 'mono' }, e.client),
+      h('td', { class: 'small' }, (e.client_id && names['#' + e.client_id]) ? [names['#' + e.client_id], h('div', { class: 'muted mono' }, e.client + ' · ID ' + e.client_id)]
+        : names[e.client] ? [names[e.client], h('div', { class: 'muted mono' }, e.client)] : h('span', { class: 'mono' }, e.client),
         multi && e.node ? h('div', { class: 'muted' }, 'via ', e.node) : null),
       h('td', {}, can('dashboard.view') && useHistory ? h('button', { class: 'link mono', type: 'button', onclick: () => domainDialog(e.name, filter.range === '1h' ? '24h' : filter.range) }, e.name) : h('span', { class: 'mono' }, e.name),
         ' ', h('span', { class: 'muted small' }, e.type), ' ', riskBadge(risk[e.name], true),
@@ -3989,7 +4060,7 @@ async function settings(main, key) {
     showPlain();
     const custom = h('div', { hidden: prov !== 'custom' },
       h('label', { for: 'servers' }, 'Your servers, one per line'), servers,
-      h('p', { class: 'muted small' }, 'https://\u2026/dns-query for DNS over HTTPS (encrypted), tls://name for DNS over TLS (encrypted), or udp://192.168.1.2 for plain DNS to a resolver on your network.'), plainNote);
+      h('p', { class: 'muted small' }, 'https://\u2026/dns-query for DNS over HTTPS (encrypted), tls://name for DNS over TLS (encrypted), quic://name for DNS over QUIC (encrypted), or udp://192.168.1.2 for plain DNS to a resolver on your network.'), plainNote);
     const picker = h('select', { id: 'provider', name: 'provider', onchange: (ev) => {
       custom.hidden = ev.target.value !== 'custom';
       if (PROVIDERS[ev.target.value]) servers.value = PROVIDERS[ev.target.value].servers.join('\n');
@@ -4295,6 +4366,12 @@ async function settings(main, key) {
       h('div', { class: 'actions' },
         clearHistoryButton('performance', 'Clear performance stats', 'Clear performance stats on every server? Response times, upstream timings and their warnings start again from now. The query history, Analytics and the Query log are kept.'),
         clearHistoryButton('history', 'Delete all query history', 'Delete all query history on every server? Every saved query, the Analytics totals and the performance stats are deleted, and everything starts again from now.'))));
+  }
+
+  if (isAdmin() && want('export')) {
+    let ex = null;
+    try { ex = await api('GET', '/export'); } catch (_) { /* unavailable */ }
+    if (ex) add('export', exportCard(ex));
   }
 
   if (isAdmin() && want('https')) {

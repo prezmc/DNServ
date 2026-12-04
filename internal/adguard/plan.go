@@ -54,11 +54,13 @@ type Item struct {
 // DevicePlan is a device to name. Existing is set when DNServ already
 // has it (only its group would change).
 type DevicePlan struct {
-	ItemID   string
-	Name     string
-	Addrs    []string
-	Existing string
-	Group    int // index into Groups, or -1
+	ItemID string
+	Name   string
+	Addrs  []string
+	// ClientIDs are encrypted-DNS IDs (AdGuard Home's ClientIDs).
+	ClientIDs []string
+	Existing  string
+	Group     int // index into Groups, or -1
 }
 
 // GroupPlan is a group made for a device with its own AdGuard Home
@@ -467,7 +469,6 @@ func (b *builder) records(fromRules []recordCand) {
 func mapUpstream(s string) (string, string) {
 	low := strings.ToLower(s)
 	for _, p := range []struct{ prefix, why string }{
-		{"quic://", "DNS over QUIC isn't supported. Use the same provider's https:// or tls:// address."},
 		{"h3://", "DNS over HTTP/3 isn't supported. Use the https:// address instead."},
 		{"sdns://", "DNS stamps aren't supported. Use the server's https:// or tls:// address."},
 	} {
@@ -483,7 +484,7 @@ func mapUpstream(s string) (string, string) {
 			return "", "Not an address DNServ understands."
 		}
 		switch u.Scheme {
-		case "https", "tls", "udp", "tcp":
+		case "https", "tls", "quic", "udp", "tcp":
 		default:
 			return "", fmt.Sprintf("%s:// isn't supported.", u.Scheme)
 		}
@@ -547,7 +548,7 @@ func (b *builder) upstream() {
 			if slices.Contains(servers, out) {
 				continue
 			}
-			if !strings.HasPrefix(out, "https://") && !strings.HasPrefix(out, "tls://") {
+			if !strings.HasPrefix(out, "https://") && !strings.HasPrefix(out, "tls://") && !strings.HasPrefix(out, "quic://") {
 				encrypted = false
 			}
 			servers = append(servers, out)
@@ -761,7 +762,8 @@ func (b *builder) devicesAndGroups() {
 		groupNames[strings.ToLower(g.Name)] = true
 	}
 
-	addDevice := func(name string, addrs []string, from string) int {
+	claimedID := map[string]string{}
+	addDevice := func(name string, addrs, ids []string, from string) int {
 		name = clipName(name)
 		if name == "" {
 			return -1
@@ -787,19 +789,38 @@ func (b *builder) devicesAndGroups() {
 		for _, a := range fresh {
 			claimed[a] = name
 		}
-		if len(fresh) == 0 {
+		var freshIDs []string
+		for _, cid := range ids {
+			if other, ok := claimedID[cid]; ok {
+				devs.Skipped = append(devs.Skipped, Item{Text: name + " (ID " + cid + ")", Detail: "Also listed for " + other + "; the first one keeps it."})
+				continue
+			}
+			if d := b.st.DeviceByClientID(cid); d != nil {
+				if !strings.EqualFold(d.Name, name) {
+					devs.Skipped = append(devs.Skipped, Item{Text: name + " (ID " + cid + ")", Detail: "Already the ID of " + d.Name + " in DNServ."})
+				}
+				continue
+			}
+			claimedID[cid] = name
+			freshIDs = append(freshIDs, cid)
+		}
+		if len(fresh) == 0 && len(freshIDs) == 0 {
 			if existing == "" {
 				return -1
 			}
 			b.p.Devices = append(b.p.Devices, DevicePlan{Name: name, Existing: existing, Group: -1})
 			return len(b.p.Devices) - 1
 		}
-		id := "devices:" + name + "@" + strings.Join(fresh, ",")
+		id := "devices:" + name + "@" + strings.Join(append(slices.Clone(fresh), freshIDs...), ",")
 		if b.skip(id) {
 			return -1
 		}
-		devs.Items = append(devs.Items, Item{ID: id, Text: name, Detail: joinDetail(strings.Join(fresh, ", "), from)})
-		b.p.Devices = append(b.p.Devices, DevicePlan{ItemID: id, Name: name, Addrs: fresh, Group: -1})
+		shown := slices.Clone(fresh)
+		for _, cid := range freshIDs {
+			shown = append(shown, "ID "+cid)
+		}
+		devs.Items = append(devs.Items, Item{ID: id, Text: name, Detail: joinDetail(strings.Join(shown, ", "), from)})
+		b.p.Devices = append(b.p.Devices, DevicePlan{ItemID: id, Name: name, Addrs: fresh, ClientIDs: freshIDs, Group: -1})
 		return len(b.p.Devices) - 1
 	}
 
@@ -808,7 +829,7 @@ func (b *builder) devicesAndGroups() {
 		global[s] = true
 	}
 	for _, c := range b.s.Clients {
-		var addrs []string
+		var addrs, ids []string
 		from := ""
 		for _, id := range c.IDs {
 			id = strings.TrimSpace(id)
@@ -825,14 +846,16 @@ func (b *builder) devicesAndGroups() {
 					}
 				}
 				devs.Skipped = append(devs.Skipped, Item{Text: c.Name + " (" + id + ")", Detail: "DNServ sees addresses, not MAC addresses. Give the device a fixed address in your router, then name it on the Devices page."})
+			} else if cid := strings.ToLower(id); store.ValidClientID(cid) {
+				ids = append(ids, cid)
 			} else {
-				devs.Skipped = append(devs.Skipped, Item{Text: c.Name + " (" + id + ")", Detail: "Client IDs (from encrypted DNS addresses) aren't supported yet."})
+				devs.Skipped = append(devs.Skipped, Item{Text: c.Name + " (" + id + ")", Detail: "Not an address or an encrypted DNS ID DNServ understands."})
 			}
 		}
-		addrs = dedupe(addrs)
+		addrs, ids = dedupe(addrs), dedupe(ids)
 		di := -1
-		if len(addrs) > 0 {
-			di = addDevice(c.Name, addrs, from)
+		if len(addrs)+len(ids) > 0 {
+			di = addDevice(c.Name, addrs, ids, from)
 		}
 
 		// Its own settings become a group.
@@ -910,7 +933,7 @@ func (b *builder) devicesAndGroups() {
 		if d := b.st.DeviceByAddr(addr); d != nil {
 			continue
 		}
-		addDevice(l.Hostname, []string{addr}, "DHCP reservation")
+		addDevice(l.Hostname, []string{addr}, nil, "DHCP reservation")
 	}
 }
 

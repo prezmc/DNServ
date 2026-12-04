@@ -14,8 +14,11 @@ Everything DNServ does today, in more detail than the README.
   minimisation, randomized query case (0x20), aggressive NSEC, DNS rebinding
   protection, no EDNS Client Subnet. Unbound runs as a supervised child
   process on loopback and is restarted if it exits.
-- **Encrypted DNS for your devices.** DNS over TLS on port 853 and DNS over
-  HTTPS on 443 (`/dns-query`), alongside plain DNS on 53. Uses your
+- **Encrypted DNS for your devices.** DNS over TLS on port 853 (TCP), DNS
+  over QUIC on port 853 (UDP, RFC 9250) and DNS over HTTPS on 443
+  (`/dns-query`), alongside plain DNS on 53. DNS over QUIC keeps one
+  connection per device and sends each lookup on its own stream, so a
+  lost packet holds up only that lookup. Uses your
   certificate, or a self-signed one generated on first start (fine for
   testing; Android Private DNS and most browsers need a trusted
   certificate).
@@ -25,8 +28,10 @@ Everything DNServ does today, in more detail than the README.
   upstream's encrypted servers. With `block_bypass` on, also blocks
   well-known public DoH resolvers and iCloud Private Relay.
 - **Encrypted upstreams by default.** DNS over HTTPS to Cloudflare
-  (`1.1.1.1`), with DNS over TLS as a fallback. Plain UDP/TCP upstreams are
-  also supported. With several servers, choose how they are used under
+  (`1.1.1.1`), with DNS over TLS as a fallback. DNS over QUIC upstreams
+  (`quic://dns.adguard-dns.com`) and plain UDP/TCP upstreams are also
+  supported; a QUIC upstream keeps its connection open, so after the
+  first lookup there's no handshake at all. With several servers, choose how they are used under
   Network → Upstream & cache: fastest first (the default; the others are timed in
   the background now and then so a server that was slow once can win
   again), in order, round robin, or all at once with the first answer
@@ -62,6 +67,20 @@ Everything DNServ does today, in more detail than the README.
   [Usage stats](usage-stats.md).
 - **Observable.** `/healthz`, `/readyz` and Prometheus `/metrics` (queries by
   outcome, latency histograms, cache and upstream stats).
+- **Send queries to your log system.** System → General → **Send queries
+  to your log system** sends a copy of every query (or only blocked ones)
+  to a syslog server (RFC 5424 over UDP or TCP, the query as JSON, blocked
+  lookups at notice) and/or a web address that takes JSON lines by POST
+  every couple of seconds (Vector, Fluent Bit, Logstash, Graylog, Splunk,
+  Loki through an agent), with an optional header and token. Each server
+  sends its own queries; each line has the time, node, client, name, type,
+  result, rcode, answer time, rule, list and upstream. **Send a test**
+  checks the settings before saving. Queries are queued and sent in the
+  background: if the receiver is slow or down they're counted and dropped,
+  never waited on, and the card shows what was sent, dropped or failed.
+  Admins only, since it sends who looked up what off the server. Shared
+  by every server; the token is never shown again and isn't in settings
+  history or backups.
 - **Accounts with mandatory two-factor sign-in.** Admins, power users (an
   admin picks what each one may change) and viewers. Every account must set
   up an authenticator app before it can do anything, and gets ten one-time
@@ -121,6 +140,19 @@ Everything DNServ does today, in more detail than the README.
   which rule and list. Give DNServ your router's address (`local_dns`) and
   it shows the names your router knows and answers local names such as
   `printer.lan` through it.
+- **Devices that change address.** A phone with a private Wi-Fi address,
+  a laptop whose lease changes, or a device on mobile data (with
+  `allowed_nets` letting it in) keeps its group if it has an **encrypted
+  DNS ID**: set one in the device's dialog (say `kids-ipad`) and point the
+  device at its own address, `https://<server>/dns-query/kids-ipad` (DNS
+  over HTTPS: iPhone and Mac configuration profiles, browsers, Windows),
+  or `kids-ipad.<server name>` for DNS over TLS (needs a certificate that
+  covers that name, such as a wildcard). The device's group, schedules and
+  `$client=` rules then follow the ID, whatever address it asks from; a
+  device can have only IDs and no fixed address. The Query log names the
+  device by its ID and lists its lookups from any address, the Devices
+  page counts them together.
+  AdGuard Home ClientIDs come across in the importer.
 - **Analytics and query history.** Each node keeps its own query history
   in SQLite (`/data/history.db`): every query for 30 days and hourly
   totals for 90 by default (System → General → Query history, admins only; 0

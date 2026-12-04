@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -102,7 +103,7 @@ func fingerprint(c tls.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// StartEncrypted serves DNS over TLS and DNS over HTTPS on the configured
+// StartEncrypted serves DNS over TLS, DNS over QUIC and DNS over HTTPS on the configured
 // addresses.
 // When pick is set, it chooses the certificate for each connection
 // instead.
@@ -126,6 +127,14 @@ func (s *Server) StartEncrypted(cert tls.Certificate, pick func(*tls.ClientHello
 		s.log.Info("dns over tls listening", "addr", ln.Addr())
 	}
 
+	// DNS over QUIC is new: a port it can't have (taken, or below 1024
+	// without the right) is logged, not fatal, so the rest still starts.
+	for _, addr := range tc.DoQListen {
+		if err := s.startDoQ(addr, base); err != nil {
+			s.log.Error("dns over quic not started", "err", err)
+		}
+	}
+
 	for _, addr := range tc.DoHListen {
 		hc := base.Clone()
 		hc.NextProtos = []string{"h2", "http/1.1"}
@@ -135,6 +144,8 @@ func (s *Server) StartEncrypted(cert tls.Certificate, pick func(*tls.ClientHello
 		}
 		mux := http.NewServeMux()
 		mux.HandleFunc(tc.DoHPath, s.ServeDoH)
+		// A device's own address: /dns-query/<id>.
+		mux.HandleFunc(strings.TrimSuffix(tc.DoHPath, "/")+"/", s.ServeDoH)
 		// Everything else is the dashboard, so https://<name>/ works on
 		// the standard port as well as on the dashboard's own port.
 		mux.HandleFunc("/", s.serveWeb)
@@ -204,7 +215,12 @@ func (s *Server) ServeDoH(w http.ResponseWriter, r *http.Request) {
 	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		client = ap.Addr().Unmap()
 	}
-	resp := s.Handle(req, client, false)
+	id, ok := idFromPath(s.cfg.DNS.TLS.DoHPath, r.URL.Path)
+	if !ok && r.URL.Path != s.cfg.DNS.TLS.DoHPath {
+		http.NotFound(w, r)
+		return
+	}
+	resp := s.HandleClient(req, client, id, false)
 	if resp == nil {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
