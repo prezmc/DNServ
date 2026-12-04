@@ -39,6 +39,7 @@ type Record struct {
 	Time     string  `json:"time"`
 	Node     string  `json:"node"`
 	Client   string  `json:"client"`
+	ClientID string  `json:"client_id,omitempty"` // encrypted-DNS ID, when the device sent one
 	Name     string  `json:"name"`
 	Type     string  `json:"type"`
 	Result   string  `json:"result"`
@@ -190,7 +191,7 @@ func (e *Exporter) run() {
 
 func (e *Exporter) record(q querylog.Entry, node string) Record {
 	r := Record{Time: q.Time.UTC().Format(time.RFC3339Nano), Node: node, Name: q.Name, Type: q.Type,
-		Result: q.Result, Rcode: q.Rcode, Answers: q.Answers, Ms: q.Duration, Rule: q.Rule, List: q.List, Upstream: q.Upstream}
+		Result: q.Result, Rcode: q.Rcode, Answers: q.Answers, Ms: q.Duration, Rule: q.Rule, List: q.List, Upstream: q.Upstream, ClientID: q.ClientID}
 	if q.Client.IsValid() {
 		r.Client = q.Client.String()
 	}

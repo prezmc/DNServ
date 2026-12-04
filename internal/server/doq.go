@@ -81,13 +81,16 @@ func (s *Server) serveDoQConn(conn *quic.Conn) {
 	if ap, err := netip.ParseAddrPort(conn.RemoteAddr().String()); err == nil {
 		client = ap.Addr().Unmap()
 	}
+	// A device's encrypted-DNS ID, from the name it connected to, as
+	// for DNS over TLS.
+	id := s.idFromSNI(conn.ConnectionState().TLS.ServerName)
 	for {
 		st, err := conn.AcceptStream(context.Background())
 		if err != nil {
 			return // closed or idle
 		}
 		go func() {
-			if err := s.serveDoQStream(st, client); err != nil {
+			if err := s.serveDoQStream(st, client, id); err != nil {
 				s.log.Debug("doq stream", "err", err)
 				st.CancelRead(doqProtocolError)
 				st.CancelWrite(doqProtocolError)
@@ -96,7 +99,7 @@ func (s *Server) serveDoQConn(conn *quic.Conn) {
 	}
 }
 
-func (s *Server) serveDoQStream(st *quic.Stream, client netip.Addr) error {
+func (s *Server) serveDoQStream(st *quic.Stream, client netip.Addr, id string) error {
 	st.SetDeadline(time.Now().Add(doqStreamTimeout))
 	var n uint16
 	if err := binary.Read(st, binary.BigEndian, &n); err != nil {
@@ -118,7 +121,7 @@ func (s *Server) serveDoQStream(st *quic.Stream, client netip.Addr) error {
 	if req.Id != 0 {
 		return errors.New("message id not 0")
 	}
-	resp := s.Handle(req, client, false)
+	resp := s.HandleClient(req, client, id, false)
 	if resp == nil { // rate limited: drop, as on UDP
 		st.CancelRead(doqNoError)
 		st.CancelWrite(doqNoError)
