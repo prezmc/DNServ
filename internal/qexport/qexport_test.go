@@ -249,3 +249,16 @@ func TestEncryptedTargets(t *testing.T) {
 		t.Fatal("no syslog message over TLS")
 	}
 }
+
+func TestRecordClientID(t *testing.T) {
+	e := &Exporter{}
+	q := entry("a.example", querylog.Answered)
+	if r := e.record(q, "n1"); r.ClientID != "" {
+		t.Fatalf("no ID: %+v", r)
+	}
+	q.ClientID = "kids-ipad"
+	b, _ := json.Marshal(e.record(q, "n1"))
+	if !strings.Contains(string(b), `"client_id":"kids-ipad"`) {
+		t.Fatalf("record: %s", b)
+	}
+}

@@ -92,8 +92,9 @@ Everything DNServ does today, in more detail than the README.
   Loki through an agent), with an optional header and token. Use `https://` and TLS syslog when the
   receiver is on another machine: the page warns when the target isn't
   encrypted, and certificates are always checked. Each server
-  sends its own queries; each line has the time, node, client, name, type,
-  result, rcode, answer time, rule, list and upstream. **Send a test**
+  sends its own queries; each line has the time, node, client (and its
+  encrypted DNS ID as `client_id`, when it sent one), name, type, result,
+  rcode, answer time, rule, list and upstream. **Send a test**
   checks the settings before saving. Queries are queued and sent in the
   background: if the receiver is slow or down they're counted and dropped,
   never waited on, and the card shows what was sent, dropped or failed.
@@ -165,7 +166,7 @@ Everything DNServ does today, in more detail than the README.
   DNS ID**: set one in the device's dialog (say `kids-ipad`) and point the
   device at its own address, `https://<server>/dns-query/kids-ipad` (DNS
   over HTTPS: iPhone and Mac configuration profiles, browsers, Windows),
-  or `kids-ipad.<server name>` for DNS over TLS (needs a certificate that
+  or `kids-ipad.<server name>` for DNS over TLS or DNS over QUIC (needs a certificate that
   covers that name, such as a wildcard). The device's group, schedules and
   `$client=` rules then follow the ID, whatever address it asks from; a
   device can have only IDs and no fixed address. The Query log names the
