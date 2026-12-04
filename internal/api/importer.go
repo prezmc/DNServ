@@ -189,7 +189,7 @@ func (a *API) adguardApply(w http.ResponseWriter, r *http.Request, p *Principal)
 		if !sel[adguard.KeyDevices] && group == "" {
 			continue
 		}
-		if _, err := a.Store.Apply(store.NewCommand(store.OpDeviceSave, p.Actor(), store.Device{ID: auth.RandomID(9), Name: d.Name, Addrs: d.Addrs, Group: group})); err != nil {
+		if _, err := a.Store.Apply(store.NewCommand(store.OpDeviceSave, p.Actor(), store.Device{ID: auth.RandomID(9), Name: d.Name, Addrs: d.Addrs, ClientIDs: d.ClientIDs, Group: group})); err != nil {
 			partial(err)
 			return
 		}

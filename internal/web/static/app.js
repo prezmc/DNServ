@@ -1796,7 +1796,10 @@ function checkDomainCard() {
 // ---------- devices ----------
 
 // deviceLabel is the friendliest name we have for a device.
-function deviceLabel(d) { return d.name || d.hostname || d.addrs[0]; }
+function deviceLabel(d) { return d.name || d.hostname || (d.addrs || [])[0] || ''; }
+// deviceAddrs lists where a device is: its addresses, the ones it was
+// recently seen at with its encrypted DNS ID, and the IDs.
+function deviceAddrs(d) { return [...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []).map(i => 'ID ' + i)].join(', '); }
 
 function deviceTable(list, opts) {
   opts = opts || {};
@@ -1805,7 +1808,7 @@ function deviceTable(list, opts) {
     h('thead', {}, h('tr', {}, h('th', {}, 'Device'), opts.groups ? h('th', {}, 'Group') : null, h('th', {}, 'Last seen'), h('th', {}, 'Queries'), h('th', {}, 'Blocked'), opts.compact ? null : h('th', {}))),
     h('tbody', {}, list.map(d => h('tr', {},
       h('td', {}, h('div', {}, can('querylog.view') ? h('a', { href: '#/queries?client=' + encodeURIComponent(d.id || d.addrs[0]) }, deviceLabel(d)) : deviceLabel(d)),
-        deviceLabel(d) !== d.addrs.join(', ') ? h('div', { class: 'muted small' }, d.name && d.hostname ? d.hostname + ' · ' : '', d.addrs.join(', ')) : null),
+        deviceLabel(d) !== deviceAddrs(d) ? h('div', { class: 'muted small' }, d.name && d.hostname ? d.hostname + ' · ' : '', deviceAddrs(d)) : null),
       opts.groups ? h('td', {}, d.group && opts.groups[d.group] ? opts.groups[d.group] : h('span', { class: 'muted' }, 'Everyone')) : null,
       h('td', { class: 'nowrap' }, d.last_seen ? ago(d.last_seen) : 'not yet'),
       h('td', {}, fmtNum(d.queries)),
@@ -1820,12 +1823,28 @@ function deviceTable(list, opts) {
 }
 
 function editDevice(d, groups) {
-  const dlg = dialog(d.id ? 'Edit device' : 'Name this device', form({}, [
+  // The device's own encrypted DNS addresses: they carry its ID, so its
+  // group follows it on any network address (Wi-Fi with private
+  // addresses, a changing lease, mobile data with allowed networks).
+  const host = location.hostname;
+  const idHelp = h('div', { class: 'muted small' });
+  const showIDs = () => {
+    const id = ((dlg && dlg.querySelector('#dids') ? dlg.querySelector('#dids').value : (d.client_ids || []).join(',')).split(/[\s,]+/).filter(Boolean)[0] || '').toLowerCase();
+    fill(idHelp, 'Letters, digits and hyphens. Set the device to use ', id ? [h('code', {}, 'https://' + host + '/dns-query/' + id), ' (DNS over HTTPS: iPhone and Mac profiles, browsers, Windows) or ',
+      h('code', {}, id + '.' + host), ' (DNS over TLS or QUIC, which needs a certificate that covers that name)'] : 'its own encrypted DNS address, shown here once you type an ID',
+      '. Its group then follows it whatever address it has.');
+  };
+  let dlg = null;
+  showIDs();
+  dlg = dialog(d.id ? 'Edit device' : 'Name this device', form({}, [
     h('label', { for: 'dname' }, 'Name'),
     h('input', { id: 'dname', name: 'name', type: 'text', value: d.name || d.hostname || '', required: true, maxlength: 64, autofocus: true }),
     h('label', { for: 'daddrs' }, 'Addresses (one per line)'),
-    h('textarea', { id: 'daddrs', name: 'addrs', spellcheck: 'false', class: 'short' }, d.addrs.join('\n')),
-    h('p', { class: 'muted small' }, 'Give the device a fixed address in your router (a DHCP reservation) so the name stays right.'),
+    h('textarea', { id: 'daddrs', name: 'addrs', spellcheck: 'false', class: 'short' }, (d.addrs || []).join('\n')),
+    h('p', { class: 'muted small' }, 'Give the device a fixed address in your router (a DHCP reservation) so the name stays right, or give it an encrypted DNS ID below.'),
+    h('label', { for: 'dids' }, 'Encrypted DNS ID (optional)'),
+    h('input', { id: 'dids', name: 'ids', type: 'text', value: (d.client_ids || []).join(', '), placeholder: 'kids-ipad', spellcheck: 'false', autocapitalize: 'off' }),
+    idHelp,
     groups.length ? [h('label', { for: 'dgroup' }, 'Group'),
       h('select', { id: 'dgroup', name: 'group' }, h('option', { value: '' }, 'Everyone (household settings)'),
         groups.map(g => h('option', { value: g.id, selected: d.group === g.id }, g.name)))] : null,
@@ -1833,13 +1852,14 @@ function editDevice(d, groups) {
       h('button', { class: 'primary', type: 'submit' }, 'Save'),
       h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancel')),
   ], async (f) => {
-    const body = { name: val(f, 'name').trim(), addrs: lines(val(f, 'addrs')) };
+    const body = { name: val(f, 'name').trim(), addrs: lines(val(f, 'addrs')), client_ids: val(f, 'ids').split(/[\s,]+/).filter(Boolean) };
     if (f.elements.group) body.group = val(f, 'group');
     if (d.id) await api('PUT', '/devices/' + d.id, body);
     else await api('POST', '/devices', body);
     dlg.close();
     route();
   }));
+  dlg.querySelector('#dids').addEventListener('input', showIDs);
   const first = dlg.querySelector('#dname');
   if (first) { first.focus(); first.select(); }
 }
@@ -1868,7 +1888,7 @@ async function devices(main) {
   const draw = () => {
     deviceSearch = search.value;
     const q = search.value.trim();
-    const shown = q ? list.map(d => ({ d, s: fuzzyFind(q, [d.name, d.hostname, ...(d.addrs || []), d.group && gnames[d.group], d.id ? null : 'unnamed']) }))
+    const shown = q ? list.map(d => ({ d, s: fuzzyFind(q, [d.name, d.hostname, ...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []), d.group && gnames[d.group], d.id ? null : 'unnamed']) }))
       .filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.d) : list;
     count.textContent = q ? shown.length + ' of ' + plural(list.length, 'device', 'devices') : plural(list.length, 'device', 'devices');
     tableBox.replaceChildren(shown.length ? deviceTable(shown, tableOpts)
@@ -2262,7 +2282,8 @@ async function queries(main) {
   let devs = [];
   try { devs = await api('GET', '/devices'); } catch (_) { /* filter still works by IP */ }
   const names = {};
-  devs.forEach(d => d.addrs.forEach(a => { if (deviceLabel(d) !== a) names[a] = deviceLabel(d); }));
+  devs.forEach(d => (d.addrs || []).forEach(a => { if (deviceLabel(d) !== a) names[a] = deviceLabel(d); }));
+  devs.forEach(d => (d.client_ids || []).forEach(i => { names['#' + i] = deviceLabel(d); }));
 
   const setHash = () => {
     const q = new URLSearchParams();
@@ -2282,7 +2303,8 @@ async function queries(main) {
     const blocked = e.result === 'blocked';
     return h('tr', {},
       h('td', { class: 'nowrap small', title: fmtTime(e.time) }, new Date(e.time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })),
-      h('td', { class: 'small' }, names[e.client] ? [names[e.client], h('div', { class: 'muted mono' }, e.client)] : h('span', { class: 'mono' }, e.client),
+      h('td', { class: 'small' }, (e.client_id && names['#' + e.client_id]) ? [names['#' + e.client_id], h('div', { class: 'muted mono' }, e.client + ' · ID ' + e.client_id)]
+        : names[e.client] ? [names[e.client], h('div', { class: 'muted mono' }, e.client)] : h('span', { class: 'mono' }, e.client),
         multi && e.node ? h('div', { class: 'muted' }, 'via ', e.node) : null),
       h('td', {}, can('dashboard.view') && useHistory ? h('button', { class: 'link mono', type: 'button', onclick: () => domainDialog(e.name, filter.range === '1h' ? '24h' : filter.range) }, e.name) : h('span', { class: 'mono' }, e.name),
         ' ', h('span', { class: 'muted small' }, e.type), ' ', riskBadge(risk[e.name], true),

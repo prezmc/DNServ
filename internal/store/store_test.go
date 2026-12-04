@@ -220,3 +220,33 @@ func TestClusterCertPin(t *testing.T) {
 		t.Fatalf("node update changed the pin to %q", fp)
 	}
 }
+
+func TestDeviceClientIDs(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(d Device) error {
+		_, err := s.Apply(NewCommand(OpDeviceSave, "test", d))
+		return err
+	}
+	if err := save(Device{ID: "a", Name: "iPad", ClientIDs: []string{" Kids-iPad "}}); err != nil {
+		t.Fatalf("a device with only an ID: %v", err)
+	}
+	if got := s.State().Devices["a"].ClientIDs; len(got) != 1 || got[0] != "kids-ipad" {
+		t.Fatalf("ids: %v", got)
+	}
+	for _, bad := range []Device{
+		{ID: "b", Name: "Other", ClientIDs: []string{"kids-ipad"}}, // taken
+		{ID: "b", Name: "Other", ClientIDs: []string{"bad_id"}},    // not a label
+		{ID: "b", Name: "Other", ClientIDs: []string{"x", "x"}},    // twice
+		{ID: "b", Name: "Other"},                                   // nothing to match
+	} {
+		if err := save(bad); err == nil {
+			t.Errorf("want an error for %+v", bad)
+		}
+	}
+	if s.State().DeviceByClientID("kids-ipad").ID != "a" || s.State().DeviceByClientID("") != nil {
+		t.Fatal("DeviceByClientID")
+	}
+}

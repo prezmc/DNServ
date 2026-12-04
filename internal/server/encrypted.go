@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -135,6 +136,8 @@ func (s *Server) StartEncrypted(cert tls.Certificate, pick func(*tls.ClientHello
 		}
 		mux := http.NewServeMux()
 		mux.HandleFunc(tc.DoHPath, s.ServeDoH)
+		// A device's own address: /dns-query/<id>.
+		mux.HandleFunc(strings.TrimSuffix(tc.DoHPath, "/")+"/", s.ServeDoH)
 		// Everything else is the dashboard, so https://<name>/ works on
 		// the standard port as well as on the dashboard's own port.
 		mux.HandleFunc("/", s.serveWeb)
@@ -204,7 +207,12 @@ func (s *Server) ServeDoH(w http.ResponseWriter, r *http.Request) {
 	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		client = ap.Addr().Unmap()
 	}
-	resp := s.Handle(req, client, false)
+	id, ok := idFromPath(s.cfg.DNS.TLS.DoHPath, r.URL.Path)
+	if !ok && r.URL.Path != s.cfg.DNS.TLS.DoHPath {
+		http.NotFound(w, r)
+		return
+	}
+	resp := s.HandleClient(req, client, id, false)
 	if resp == nil {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return

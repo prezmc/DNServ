@@ -226,6 +226,12 @@ func TestBuildPlan(t *testing.T) {
 	if len(devs.Have) != 1 {
 		t.Errorf("devices have: %v", devs.Have)
 	}
+	// "work-laptop" is an encrypted-DNS ID, kept with the device.
+	for _, d := range p.Devices {
+		if d.Name == "Work laptop" && (len(d.ClientIDs) != 1 || d.ClientIDs[0] != "work-laptop") {
+			t.Errorf("work laptop ids: %+v", d)
+		}
+	}
 
 	groups := sec(KeyGroups)
 	if len(p.Groups) != 2 || len(groups.Items) != 2 {
