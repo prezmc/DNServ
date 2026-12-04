@@ -801,6 +801,55 @@ function usageAsk() {
 }
 
 // usageCard is the Settings section for the same choice.
+// exportCard sets where every query is also sent: a syslog server, a web
+// address taking JSON lines, or both.
+function exportCard(ex) {
+  const on = !!(ex.syslog || ex.url);
+  const st = ex.stats || {};
+  const read = (f) => {
+    const out = { syslog: val(f, 'xsys').trim(), syslog_proto: f.elements.xproto.value, url: val(f, 'xurl').trim(),
+      header: val(f, 'xhdr').trim(), only: f.elements.xonly.checked ? 'blocked' : '' };
+    const tok = val(f, 'xtok').trim();
+    if (tok) out.token = tok;
+    return out;
+  };
+  const result = h('p', { class: 'small' });
+  const f = form({}, [
+    h('p', { class: 'muted' }, 'Send a copy of every query, as it’s answered, to your own log system: a syslog server, or a web address that takes JSON lines (Vector, Fluent Bit, Logstash, Graylog, Splunk, Loki through an agent). Each server sends its own queries. This sends who looked up what off this server, so only admins can set it.'),
+    h('label', { for: 'xsys' }, 'Syslog server'),
+    h('div', { class: 'row' },
+      h('input', { id: 'xsys', name: 'xsys', type: 'text', value: ex.syslog || '', placeholder: '192.168.1.30:514', spellcheck: 'false', autocapitalize: 'off' }),
+      h('select', { name: 'xproto', 'aria-label': 'Syslog protocol' }, ['udp', 'tcp'].map(p => h('option', { value: p, selected: ex.syslog_proto === p }, p.toUpperCase())))),
+    h('p', { class: 'muted small' }, 'RFC 5424 messages from app “dnserv”, with the query as JSON. Blocked lookups are sent as notice, the rest as info.'),
+    h('label', { for: 'xurl' }, 'Web address'),
+    h('input', { id: 'xurl', name: 'xurl', type: 'url', value: ex.url || '', placeholder: 'https://logs.example/ingest', spellcheck: 'false', autocapitalize: 'off' }),
+    h('p', { class: 'muted small' }, 'Gets a POST every couple of seconds with one JSON object per line: time, node, client, name, type, result, rcode, ms, rule, list, upstream.'),
+    h('div', { class: 'row' },
+      h('div', {}, h('label', { for: 'xhdr' }, 'Header (optional)'), h('input', { id: 'xhdr', name: 'xhdr', type: 'text', value: ex.header || '', placeholder: 'Authorization', spellcheck: 'false', autocapitalize: 'off' })),
+      h('div', {}, h('label', { for: 'xtok' }, ex.token_set ? 'Replace the token' : 'Token (optional)'), h('input', { id: 'xtok', name: 'xtok', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: ex.token_set ? 'Saved; leave empty to keep' : 'Bearer …' }))),
+    ex.token_set ? h('p', { class: 'small' }, h('span', { class: 'badge ok' }, 'Token saved'), ' ', h('button', { class: 'link', type: 'button', onclick: async () => {
+      try { await api('PUT', '/export', Object.assign(read(f), { token: '' })); toast('Token removed'); route(); } catch (e) { toast(e.message, 'err'); }
+    } }, 'Remove token')) : null,
+    h('p', { class: 'muted small' }, 'The token is shared with your other servers and never shown again. It isn’t part of backups.'),
+    h('label', { class: 'inline' }, h('input', { type: 'checkbox', name: 'xonly', checked: ex.only === 'blocked' }), h('span', {}, 'Only blocked lookups')),
+    on ? h('p', { class: 'muted small' }, 'This server has sent ' + fmtNum(st.sent || 0) + ' queries' + (st.last_sent ? ', last ' + new Date(st.last_sent).toLocaleTimeString() : '') + '.' +
+      (st.dropped ? ' ' + fmtNum(st.dropped) + ' couldn’t be queued.' : '') + (st.failed ? ' ' + fmtNum(st.failed) + ' failed to send.' : '')) : null,
+    on && st.last_error ? msg('warn', 'Last problem: ' + st.last_error) : null,
+    result,
+    h('div', { class: 'actions' },
+      h('button', { class: 'primary', type: 'submit' }, 'Save'),
+      h('button', { type: 'button', onclick: async () => {
+        result.textContent = 'Sending a test query…'; result.className = 'small muted';
+        try { await api('POST', '/export/test', read(f)); result.textContent = 'Sent. Look for test.dnserv.invalid in your logs.'; result.className = 'small ok-text'; }
+        catch (e) { result.textContent = e.message; result.className = 'small warn-text'; }
+      } }, 'Send a test'),
+      on ? h('button', { type: 'button', class: 'danger', onclick: async () => {
+        try { await api('PUT', '/export', { syslog: '', url: '' }); toast('Query export turned off'); route(); } catch (e) { toast(e.message, 'err'); }
+      } }, 'Turn off') : null),
+  ], async (fm) => { await api('PUT', '/export', read(fm)); toast('Saved'); route(); });
+  return h('div', { class: 'card' }, h('h2', {}, 'Send queries to your log system'), f);
+}
+
 async function usageCard() {
   let u;
   try { u = await api('GET', '/usage'); } catch (_) { return null; }
@@ -857,7 +906,7 @@ const SETTINGS_PAGES = {
   rules: ['rules'],
   upstream: ['upstream', 'cache'],
   risk: ['risk', 'geo', 'abusech', 'virustotal'],
-  general: ['timezone', 'networks', 'history', 'https', 'usage'],
+  general: ['timezone', 'networks', 'history', 'export', 'https', 'usage'],
 };
 const settingsPage = (key) => (main) => settings(main, key);
 
@@ -4276,6 +4325,12 @@ async function settings(main, key) {
       h('div', { class: 'actions' },
         clearHistoryButton('performance', 'Clear performance stats', 'Clear performance stats on every server? Response times, upstream timings and their warnings start again from now. The query history, Analytics and the Query log are kept.'),
         clearHistoryButton('history', 'Delete all query history', 'Delete all query history on every server? Every saved query, the Analytics totals and the performance stats are deleted, and everything starts again from now.'))));
+  }
+
+  if (isAdmin() && want('export')) {
+    let ex = null;
+    try { ex = await api('GET', '/export'); } catch (_) { /* unavailable */ }
+    if (ex) add('export', exportCard(ex));
   }
 
   if (isAdmin() && want('https')) {

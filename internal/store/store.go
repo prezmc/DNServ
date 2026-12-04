@@ -52,6 +52,9 @@ type State struct {
 	// BackupSMB is a network share (Windows, NAS) the leader also writes
 	// each scheduled backup to (nil: none). Kept like BackupS3.
 	BackupSMB *SMBTarget `json:"backup_smb,omitempty"`
+	// QueryExport is where every node also sends each query (nil:
+	// nowhere). Kept like BackupS3: out of settings and backups.
+	QueryExport *QueryExport `json:"query_export,omitempty"`
 	// SetupDone is set when the first admin finishes MFA enrollment.
 	SetupDone bool `json:"setup_done"`
 	// VirusTotalKey is the owner's own VirusTotal API key ("": off). The

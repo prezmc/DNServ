@@ -805,6 +805,9 @@ func apply(st *State, c Command) (any, *AuditEntry, error) {
 		}
 		return applyDismiss(st, c, d)
 
+	case OpQueryExport:
+		return applyQueryExport(st, dec)
+
 	case OpVirusTotalKey:
 		var d VirusTotalKey
 		if err := dec(&d); err != nil {

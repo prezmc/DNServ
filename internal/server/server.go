@@ -72,6 +72,8 @@ type Server struct {
 	qlog atomic.Pointer[querylog.Log]
 	// hist, when set, also gets every answered query (long-term history).
 	hist atomic.Pointer[recorderBox]
+	// export, when set, also gets every answered query (syslog, HTTP).
+	export atomic.Pointer[recorderBox]
 	// policy holds device groups (nil: everyone gets the shared filter).
 	policy atomic.Pointer[policy.Set]
 	loc    atomic.Pointer[time.Location] // for schedules; nil = time.Local
@@ -265,8 +267,8 @@ func (s *Server) Handle(req *dns.Msg, client netip.Addr, udp bool) *dns.Msg {
 	took := time.Since(start)
 	s.Metrics.observe(outcome, resp, took)
 	resp = s.finalize(req, resp, udp)
-	ql, hist := s.qlog.Load(), s.hist.Load()
-	if (ql != nil || hist != nil) && resp != nil {
+	ql, hist, exp := s.qlog.Load(), s.hist.Load(), s.export.Load()
+	if (ql != nil || hist != nil || exp != nil) && resp != nil {
 		q := req.Question[0]
 		e := querylog.Entry{
 			Time: start, Client: client.Unmap(), Name: filter.Normalize(q.Name), Type: dns.TypeToString[q.Qtype],
@@ -281,6 +283,9 @@ func (s *Server) Handle(req *dns.Msg, client netip.Addr, udp bool) *dns.Msg {
 		}
 		if ql != nil {
 			ql.Add(e)
+		}
+		if exp != nil {
+			exp.r.Record(e)
 		}
 		if hist != nil {
 			e.Answer = resp.Answer // a slice header; read later, never changed
@@ -744,6 +749,15 @@ func (s *Server) SetHistory(r Recorder) {
 		return
 	}
 	s.hist.Store(&recorderBox{r})
+}
+
+// SetExport sends every answered query to r as well (nil stops).
+func (s *Server) SetExport(r Recorder) {
+	if r == nil {
+		s.export.Store(nil)
+		return
+	}
+	s.export.Store(&recorderBox{r})
 }
 
 type localFwd struct{ r Resolver }
