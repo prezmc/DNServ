@@ -70,7 +70,7 @@ async function startNodeOnce() {
   const cfg = path.join(dir, 'dnserv.yaml');
   fs.writeFileSync(cfg, [
     'data_dir: ' + path.join(dir, 'data'),
-    'dns:', '  listen: ["127.0.0.1:' + dnsPort + '"]', '  tls:', '    dot_listen: ["127.0.0.1:' + dotPort + '"]', '    doh_listen: ["127.0.0.1:' + dohPort + '"]',
+    'dns:', '  listen: ["127.0.0.1:' + dnsPort + '"]', '  tls:', '    dot_listen: ["127.0.0.1:' + dotPort + '"]', '    doq_listen: ["127.0.0.1:' + dotPort + '"]', '    doh_listen: ["127.0.0.1:' + dohPort + '"]',
     'http:', '  listen: "127.0.0.1:' + httpPort + '"',
     'cluster:', '  listen: "127.0.0.1:' + clusterPort + '"', '  advertise: "127.0.0.1:' + clusterPort + '"',
     'upstream:', '  mode: forward', '  servers: ["udp://127.0.0.1:' + up.port + '"]',
