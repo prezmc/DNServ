@@ -239,7 +239,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // ServeDNS implements dns.Handler for plain DNS (UDP/TCP) and DNS over TLS.
 func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	_, isUDP := w.RemoteAddr().(*net.UDPAddr)
-	resp := s.Handle(req, clientAddr(w.RemoteAddr()), isUDP)
+	id := ""
+	if cs, ok := w.(dns.ConnectionStater); ok && !isUDP {
+		if st := cs.ConnectionState(); st != nil {
+			id = s.idFromSNI(st.ServerName)
+		}
+	}
+	resp := s.HandleClient(req, clientAddr(w.RemoteAddr()), id, isUDP)
 	if resp == nil {
 		return
 	}
@@ -251,6 +257,13 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 // Handle answers one query from client. udp limits the response to the
 // client's advertised buffer size. A nil result means drop the query.
 func (s *Server) Handle(req *dns.Msg, client netip.Addr, udp bool) *dns.Msg {
+	return s.HandleClient(req, client, "", udp)
+}
+
+// HandleClient is Handle for a client that may have sent an encrypted-DNS
+// ID (id; "" for none): a device with that ID gets its group's filtering
+// whatever address it asks from.
+func (s *Server) HandleClient(req *dns.Msg, client netip.Addr, id string, udp bool) *dns.Msg {
 	start := time.Now()
 	if !s.clientAllowed(client) {
 		s.Metrics.refused.Add(1)
@@ -263,7 +276,7 @@ func (s *Server) Handle(req *dns.Msg, client netip.Addr, udp bool) *dns.Msg {
 	if req.Opcode != dns.OpcodeQuery || len(req.Question) != 1 || req.Response {
 		return s.finalize(req, rcodeMsg(req, dns.RcodeFormatError), udp)
 	}
-	resp, outcome, match, from := s.resolve(req, client)
+	resp, outcome, match, from := s.resolve(req, client, id)
 	took := time.Since(start)
 	s.Metrics.observe(outcome, resp, took)
 	resp = s.finalize(req, resp, udp)
@@ -271,7 +284,7 @@ func (s *Server) Handle(req *dns.Msg, client netip.Addr, udp bool) *dns.Msg {
 	if (ql != nil || hist != nil || exp != nil) && resp != nil {
 		q := req.Question[0]
 		e := querylog.Entry{
-			Time: start, Client: client.Unmap(), Name: filter.Normalize(q.Name), Type: dns.TypeToString[q.Qtype],
+			Time: start, Client: client.Unmap(), ClientID: id, Name: filter.Normalize(q.Name), Type: dns.TypeToString[q.Qtype],
 			Result: outcomeResults[outcome], Rcode: dns.RcodeToString[resp.Rcode], Answers: len(resp.Answer),
 			Duration: float64(took.Microseconds()) / 1000, Allowed: match.Allowed, Upstream: from,
 		}
@@ -314,11 +327,11 @@ var outcomeResults = [...]string{
 
 // resolve answers req. from names the upstream server that answered, when
 // one did.
-func (s *Server) resolve(req *dns.Msg, client netip.Addr) (*dns.Msg, Outcome, filter.Match, string) {
+func (s *Server) resolve(req *dns.Msg, client netip.Addr, id string) (*dns.Msg, Outcome, filter.Match, string) {
 	q := req.Question[0]
 	name := filter.Normalize(q.Name)
 
-	if m, ok := s.recordAnswer(req, name, client); ok {
+	if m, ok := s.recordAnswer(req, name, client, id); ok {
 		return m, OutLocal, filter.Match{}, ""
 	}
 	// A forwarded domain goes to its own servers, even a local-only one
@@ -335,7 +348,7 @@ func (s *Server) resolve(req *dns.Msg, client netip.Addr) (*dns.Msg, Outcome, fi
 	// a pause is set.
 	if s.Paused() {
 		if !s.pauseSched.Load() {
-			if g := s.policy.Load().For(client); g != nil && g.HasSchedules() {
+			if g := s.policy.Load().ForClient(client, id); g != nil && g.HasSchedules() {
 				if match := g.CheckSchedules(name, s.localNow()); match.Blocked {
 					return s.blocked(req), OutBlocked, match, ""
 				}
@@ -354,7 +367,7 @@ func (s *Server) resolve(req *dns.Msg, client netip.Addr) (*dns.Msg, Outcome, fi
 		return m, OutBlocked, filter.Match{Blocked: true, Source: "Firefox DoH canary", Rule: filter.Rule{Domain: "use-application-dns.net", Kind: filter.Suffix}}, ""
 	}
 
-	g := s.policy.Load().For(client)
+	g := s.policy.Load().ForClient(client, id)
 	var now time.Time
 	if g != nil {
 		now = s.localNow()
