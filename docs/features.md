@@ -70,6 +70,12 @@ Everything DNServ does today, in more detail than the README.
   of the 6-digit code (needs the dashboard on HTTPS at a name, not an IP;
   one per server; see [Signing in](sign-in.md#passkeys)). Passwords are hashed with Argon2id; failed sign-ins are
   throttled; sessions end on password change, MFA reset or disable.
+- **Single sign-on** with Google, Microsoft Entra ID, Authentik, Keycloak,
+  Okta or any OpenID Connect provider, alongside passwords. Users are
+  matched by verified email or provider username and then linked by
+  account ID. New people from chosen email domains can be added as
+  viewers. DNServ's own second step stays on unless you trust the
+  provider's. See [Signing in](sign-in.md#single-sign-on-google-microsoft-authentik-and-others).
 - **One-click updates.** The **Updates** page says when a new version is
   out and what changed, and **Install update** updates every server one
   at a time (witness first, the leading server last), stopping if one

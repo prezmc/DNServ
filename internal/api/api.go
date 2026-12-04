@@ -123,6 +123,10 @@ type API struct {
 	tokenMu    sync.Mutex
 	tokenMarks map[string]tokenMark
 
+	// sso caches the single sign-on provider's discovery document and
+	// keys (sso.go).
+	sso ssoCache
+
 	now       func() time.Time
 	setupOnce sync.Mutex
 	// setupUpload lets one first-run restore upload be read at a time.
@@ -182,6 +186,7 @@ func (a *API) Handler() http.Handler {
 	m.HandleFunc("POST /api/v1/auth/authenticator/begin", a.authed("", a.replaceTOTPBegin))
 	m.HandleFunc("POST /api/v1/auth/authenticator/confirm", a.authed("", a.replaceTOTPConfirm))
 	a.passkeyRoutes(m)
+	a.ssoRoutes(m)
 
 	// Users (admin).
 	m.HandleFunc("GET /api/v1/users", a.authed(store.PermUsers, a.listUsers))
@@ -333,7 +338,7 @@ func (a *API) session(r *http.Request, st *store.State) (*auth.Session, *store.U
 	u, ok := st.Users[s.UserID]
 	if !ok || u.Disabled || s.Created.Before(u.PasswordChangedAt.Add(-time.Second)) ||
 		s.Created.Before(u.SignedOutAt.Add(-time.Second)) || s.Created.Before(u.MFAResetAt.Add(-time.Second)) ||
-		(s.Stage == auth.StageFull && !u.MFAEnrolled()) {
+		(s.Stage == auth.StageFull && !u.MFAEnrolled() && !ssoTrusted(st, s)) {
 		a.Sessions.Delete(c.Value)
 		return nil, nil
 	}

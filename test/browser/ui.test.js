@@ -15,6 +15,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { startNode, authenticator } = require('./node');
 const { lookup } = require('./dns');
+const { fakeIdP } = require('./idp');
 
 const USER = 'admin', PASS = 'correct horse battery staple';
 const SHOTS = process.env.BROWSER_SHOTS; // folder for failure screenshots
@@ -633,6 +634,57 @@ step('a viewer signs in, sets up two-factor and can only look', async () => {
     assert.equal(status, 403);
   } finally {
     await vc.close();
+  }
+});
+
+step('single sign-on: set up, then a new person signs in with the provider', async () => {
+  const idp = await fakeIdP();
+  try {
+    await go('users');
+    const card = page.locator('#card-sso');
+    await card.getByText('/api/v1/auth/sso/callback').waitFor();
+    await card.getByLabel('Button name').fill('Test ID');
+    await card.getByLabel('Issuer address').fill(idp.url);
+    await card.getByLabel('Client ID').fill('dnserv');
+    await card.getByLabel('Client secret').fill('s3cret');
+    await card.getByRole('button', { name: 'Test' }).click();
+    await card.getByText('Found the provider').waitFor();
+    await card.getByLabel(/already requires two-factor/).check();
+    await card.getByLabel(/Add new people as viewers/).check();
+    await card.getByLabel('Only from these email domains').fill('example.com');
+    await card.getByRole('button', { name: 'Turn on' }).click();
+    await toastSays('Single sign-on saved.');
+    const saved = await api('GET', '/sso');
+    assert.equal(saved.has_secret, true);
+    assert.equal(saved.client_secret, undefined);
+
+    // Someone new, in a browser of their own.
+    const vc = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const vp = await vc.newPage();
+    vp.setDefaultTimeout(10000);
+    vp.on('pageerror', e => problems.push('sso page error: ' + e.message));
+    try {
+      idp.as({ sub: 'u-9', email: 'nobody@elsewhere.test', email_verified: true });
+      await vp.goto(node.url);
+      await vp.getByRole('button', { name: 'Sign in with Test ID' }).click();
+      await vp.getByText(/isn.t allowed to sign in here/).waitFor();
+      idp.as({ sub: 'u-1', email: 'sam@example.com', email_verified: true });
+      await vp.getByRole('button', { name: 'Sign in with Test ID' }).click();
+      await vp.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
+      assert.ok(!(await vp.locator('nav').innerText()).includes('Users'), 'new SSO users are viewers');
+    } finally {
+      await vc.close();
+    }
+    await go('users');
+    const row = page.locator('tr', { hasText: 'sam@example.com' });
+    await row.getByText('SSO', { exact: true }).waitFor();
+    await page.locator('#card-sso').getByText(/1 linked/).waitFor();
+    // Turn it off again; the sign-in page loses the button.
+    await page.locator('#card-sso').getByRole('button', { name: 'Turn off' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click();
+    await toastSays('Single sign-on is off.');
+  } finally {
+    await idp.close();
   }
 });
 
