@@ -46,6 +46,7 @@ lab.
 | Cache size and how full it is | `cache.TestFill`, `cache.TestResize`, `api.TestCacheAndBeaconEndpoints` | performance shows how full the cache is | |
 | Upstream strategies, failover, DoH/DoT upstreams | `upstream.TestStrategies`, `upstream.TestFailover`, `upstream.TestDoH`, `upstream.TestRecoversAfterFailure` | | |
 | Recursive mode (bundled Unbound) | `recursive.TestUnboundLifecycle` (CI installs Unbound) | | |
+| DNSSEC checks in forward mode | `recursive.TestValidatingForwarder` (signed and forged answers through the bridge), `main.TestBuildResolverDNSSEC`, `store.TestSettingsUpstreamDNSSEC` | the DNSSEC check is offered in forward mode only | |
 | Tunnel mode | `recursive.TestTunnelStates`, `config.TestTunnelValidation` | | |
 | DNS over HTTPS / TLS for devices | `server.TestDoHGetAndPost`, `server.TestDoT` | | |
 | Local names, aliases, wildcards, reverse lookups | `server.TestLocalRecords`, `api.TestLocalRecordsSetting` | local names answer on DNS | yes |

@@ -3987,6 +3987,11 @@ async function settings(main, key) {
       h('label', { for: 'provider' }, u.Mode === 'tunnel' ? 'Resolver (used only while the VPN is down)' : 'Resolver'), picker, custom,
       h('label', { for: 'strategy' }, 'With more than one server'), strategy,
       h('p', { class: 'muted small' }, 'A server that fails or times out is skipped for 30 seconds, whichever you pick.'));
+    const dnssecBox = h('input', { type: 'checkbox', id: 'dnssec', name: 'dnssec', checked: !!u.DNSSEC });
+    const dnssec = h('div', { hidden: u.Mode !== 'forward' },
+      h('label', { class: 'inline' }, dnssecBox, 'Check DNSSEC signatures here too'),
+      h('p', { class: 'muted small' }, 'The servers above already check signatures. With this on, DNServ checks them again with its bundled Unbound, so a forged answer is refused even if one of those servers, or the network on the way, can\u2019t be trusted. Adds a little work to lookups that aren\u2019t cached. Domains on the Local names page that have their own DNS servers are not checked.'));
+    fwd.append(dnssec);
     const tunnelOpts = h('details', { class: 'indent', open: u.Mode === 'tunnel', hidden: u.Mode !== 'tunnel' }, h('summary', {}, 'VPN options'),
       h('label', { for: 'tif' }, 'VPN network interface'),
       h('input', { id: 'tif', name: 'tif', type: 'text', value: u.Tunnel.Interface || '' }),
@@ -4000,23 +4005,23 @@ async function settings(main, key) {
       const disabled = m === 'tunnel' && !tunnelOK;
       return h('label', { class: 'choice' + (disabled ? ' disabled' : '') },
         h('input', { type: 'radio', name: 'mode', value: m, checked: u.Mode === m, disabled, onchange: () => {
-          fwd.hidden = m === 'recursive'; tunnelOpts.hidden = m !== 'tunnel';
+          fwd.hidden = m === 'recursive'; tunnelOpts.hidden = m !== 'tunnel'; dnssec.hidden = m !== 'forward';
         } }),
         h('span', {}, h('b', {}, MODES[m].title.replace(' (recommended)', '')), h('span', { class: 'muted small' }, ' ' + MODES[m].note),
           disabled ? h('span', { class: 'small warn-text' }, ' Needs the VPN setup in deploy/docker-compose.tunnel.yml; no VPN connection was found.') : null));
     };
     add('upstream', h('div', { class: 'card' },
-      h('h2', {}, 'Upstream ', origin('upstream_mode', 'upstream_servers', 'upstream_strategy', 'tunnel_interface', 'tunnel_expected_egress', 'tunnel_on_down')),
+      h('h2', {}, 'Upstream ', origin('upstream_mode', 'upstream_servers', 'upstream_strategy', 'upstream_dnssec', 'tunnel_interface', 'tunnel_expected_egress', 'tunnel_on_down')),
       h('p', { class: 'muted' }, 'How DNServ looks up the domains it doesn\u2019t block.'),
       form({ 'data-track': true }, [
         h('div', { class: 'choices' }, ['forward', 'recursive', 'tunnel'].map(modeChoice)),
         fwd, tunnelOpts,
         h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save')),
       ], (f) => save({
-        upstream_mode: f.querySelector('input[name=mode]:checked').value, upstream_servers: lines(servers.value), upstream_strategy: val(f, 'strategy'),
+        upstream_mode: f.querySelector('input[name=mode]:checked').value, upstream_servers: lines(servers.value), upstream_strategy: val(f, 'strategy'), upstream_dnssec: dnssecBox.checked,
         tunnel_interface: val(f, 'tif').trim(), tunnel_expected_egress: lines(val(f, 'egress')), tunnel_on_down: val(f, 'ondown'),
       }, {
-        upstream_mode: u.Mode, upstream_servers: norm(u.Servers), upstream_strategy: u.Strategy || 'fastest',
+        upstream_mode: u.Mode, upstream_servers: norm(u.Servers), upstream_strategy: u.Strategy || 'fastest', upstream_dnssec: !!u.DNSSEC,
         tunnel_interface: u.Tunnel.Interface || '', tunnel_expected_egress: norm(u.Tunnel.ExpectedEgress), tunnel_on_down: u.Tunnel.OnDown,
       }))));
   }

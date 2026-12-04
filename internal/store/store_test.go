@@ -220,3 +220,19 @@ func TestClusterCertPin(t *testing.T) {
 		t.Fatalf("node update changed the pin to %q", fp)
 	}
 }
+
+func TestSettingsUpstreamDNSSEC(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	on := true
+	mustApply(t, s, OpSettingsUpdate, Settings{UpstreamDNSSEC: &on})
+	if !s.State().Settings.Overlay(config.Default()).Upstream.DNSSEC {
+		t.Fatal("upstream_dnssec not applied")
+	}
+	if up, _, _, _ := (Settings{UpstreamDNSSEC: &on}).Touches(); !up {
+		t.Fatal("upstream_dnssec should count as an upstream change")
+	}
+	mustApply(t, s, OpSettingsReset, SettingsReset{Fields: []string{"upstream_dnssec"}})
+	if s.State().Settings.UpstreamDNSSEC != nil {
+		t.Fatal("reset kept upstream_dnssec")
+	}
+}
