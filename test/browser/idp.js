@@ -21,6 +21,8 @@ function fakeIdP() {
     if (u.pathname === '/jwks') return json(200, { keys: [jwk] });
     if (u.pathname === '/authorize') {
       const q = u.searchParams;
+      // Only ever sends the browser back to a local test node.
+      if (!/^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/auth\/sso\/callback$/.test(q.get('redirect_uri') || '')) { res.writeHead(400); return res.end(); }
       const code = crypto.randomBytes(12).toString('hex');
       codes.set(code, { nonce: q.get('nonce'), challenge: q.get('code_challenge'), redirect: q.get('redirect_uri') });
       res.writeHead(302, { Location: q.get('redirect_uri') + '?code=' + code + '&state=' + encodeURIComponent(q.get('state')) });

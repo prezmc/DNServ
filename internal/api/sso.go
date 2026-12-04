@@ -139,14 +139,17 @@ func (a *API) ssoFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(msg string, err error) {
 		if err != nil {
-			a.Log.Warn("single sign-on failed", "err", err, "ip", ip)
+			// The error can carry text from the provider: one line only.
+			a.Log.Warn("single sign-on failed", "err", oneLine(err.Error()), "ip", ip)
 		}
 		a.Throttle.Fail(ipKey)
 		ssoFail(w, r, msg)
 	}
-	// The flow cookie is used once.
-	http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "", Path: "/api/v1/auth/sso/", MaxAge: -1, HttpOnly: true})
 	c := a.Store.State().SSO
+	// The flow cookie is used once. It is cleared with the attributes it
+	// was set with (Secure when the callback is HTTPS).
+	http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "", Path: "/api/v1/auth/sso/", MaxAge: -1, HttpOnly: true,
+		Secure: r.TLS != nil || (c != nil && strings.HasPrefix(c.RedirectURL, "https://")), SameSite: http.SameSiteLaxMode})
 	if c == nil {
 		ssoFail(w, r, "single sign-on isn't set up")
 		return
@@ -290,6 +293,8 @@ func (a *API) ssoUser(c *store.SSOConfig, subject string, cl ssoClaims) (*store.
 func ssoTrusted(st *store.State, s *auth.Session) bool {
 	return s.Via == "sso" && st.SSO != nil && st.SSO.TrustMFA
 }
+
+func oneLine(s string) string { return strings.NewReplacer("\n", " ", "\r", " ").Replace(s) }
 
 func sameIssuer(a, b string) bool {
 	ia, _, _ := strings.Cut(a, " ")
