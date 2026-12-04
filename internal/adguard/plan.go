@@ -54,13 +54,13 @@ type Item struct {
 // DevicePlan is a device to name. Existing is set when DNServ already
 // has it (only its group would change).
 type DevicePlan struct {
-	ItemID   string
-	Name     string
-	Addrs    []string
+	ItemID string
+	Name   string
+	Addrs  []string
 	// ClientIDs are encrypted-DNS IDs (AdGuard Home's ClientIDs).
 	ClientIDs []string
 	Existing  string
-	Group    int // index into Groups, or -1
+	Group     int // index into Groups, or -1
 }
 
 // GroupPlan is a group made for a device with its own AdGuard Home
