@@ -1047,6 +1047,8 @@ func clearField(s *Settings, f string) error {
 		s.TimeZone = nil
 	case "records":
 		s.Records = nil
+	case "forward_zones":
+		s.ForwardZones = nil
 	case "filtering_enabled":
 		s.FilteringEnabled = nil
 	case "block_mode":
