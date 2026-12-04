@@ -788,6 +788,8 @@ func apply(st *State, c Command) (any, *AuditEntry, error) {
 		return applyConfigRestore(st, c, dec)
 	case OpBackupConfig, OpBackupRestore, OpBackupS3, OpBackupSMB:
 		return applyBackup(st, c, dec)
+	case OpSSOSet, OpUserSSOLink:
+		return applySSO(st, c, dec)
 	case OpHTTPSConfig, OpHTTPSCert, OpHTTPSWait:
 		return applyHTTPS(st, c, dec)
 
@@ -938,12 +940,13 @@ type PublicUser struct {
 	MFAEnrolled bool      `json:"mfa_enrolled"`
 	Recovery    int       `json:"recovery_codes_left"`
 	Passkeys    int       `json:"passkeys"`
+	SSO         bool      `json:"sso"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
 func publicUser(u *User) PublicUser {
 	p := PublicUser{ID: u.ID, Username: u.Username, Role: u.Role, Perms: u.Perms, Disabled: u.Disabled,
-		MFAEnrolled: u.MFAEnrolled(), Recovery: len(u.RecoveryHashes), Passkeys: len(u.Passkeys), CreatedAt: u.CreatedAt}
+		MFAEnrolled: u.MFAEnrolled(), Recovery: len(u.RecoveryHashes), Passkeys: len(u.Passkeys), SSO: u.SSOSubject != "", CreatedAt: u.CreatedAt}
 	if p.Role == RoleAdmin {
 		p.Perms = AllPerms
 	}

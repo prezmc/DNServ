@@ -38,6 +38,8 @@ type Session struct {
 	IP        string    `json:"ip"`
 	UserAgent string    `json:"user_agent"`
 	CSRF      string    `json:"csrf"`
+	// Via is "sso" for a sign-in through the single sign-on provider.
+	Via string `json:"via,omitempty"`
 }
 
 // Sessions are local to the node for now; step 2 replicates them so a
@@ -69,10 +71,15 @@ func OpenSessions(dir string) (*Sessions, error) {
 
 // Create starts a session and returns its secret token.
 func (s *Sessions) Create(userID, stage, ip, ua string) (string, *Session) {
+	return s.CreateVia(userID, stage, ip, ua, "")
+}
+
+// CreateVia is Create for a session that records how it signed in.
+func (s *Sessions) CreateVia(userID, stage, ip, ua, via string) (string, *Session) {
 	token := RandomID(32)
 	now := s.now()
 	x := &Session{ID: RandomID(9), Hash: HashToken(token), UserID: userID, Stage: stage,
-		Created: now, LastSeen: now, IP: ip, UserAgent: truncate(ua, 200), CSRF: RandomID(18)}
+		Created: now, LastSeen: now, IP: ip, UserAgent: truncate(ua, 200), CSRF: RandomID(18), Via: via}
 	s.mu.Lock()
 	s.byID[x.Hash] = x
 	s.dirty = true

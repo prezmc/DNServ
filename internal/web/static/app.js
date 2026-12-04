@@ -412,6 +412,7 @@ async function boot() {
     if (ME.stage === 'mfa') return mfa();
     return login();
   }
+  if (location.hash.startsWith('#sso-error=')) history.replaceState(null, '', location.pathname);
   if (store.get('wizard') && can('upstream.manage')) return setupBasics();
   route();
 }
@@ -599,10 +600,28 @@ function passkeyButton(label, begin, finish) {
   return h('div', { class: 'mt-s' }, btn, out);
 }
 
+// ssoNote takes a single sign-on error the server sent back in the
+// address (#sso-error=…) and clears it from the address bar.
+function ssoNote() {
+  const m = /^#sso-error=(.*)$/.exec(location.hash);
+  if (!m) return null;
+  history.replaceState(null, '', location.pathname);
+  let text = m[1];
+  try { text = decodeURIComponent(text.replace(/\+/g, ' ')); } catch (_) { /* keep raw */ }
+  return msg('err', text);
+}
+
 function login() {
+  const ssoBox = h('div');
+  api('GET', '/auth/sso').then(sso => {
+    if (sso.enabled) fill(ssoBox, h('div', { class: 'mt' }, h('button', { type: 'button', class: 'primary', onclick: () => { location.href = '/api/v1/auth/sso/start'; } }, 'Sign in with ' + sso.name),
+      h('p', { class: 'muted small mt-s' }, 'Or with your DNServ username and password:')));
+  }).catch(() => { /* password only */ });
   render(centered(
     h('h1', {}, 'Sign in'),
     h('p', { class: 'muted' }, 'DNServ on ' + location.hostname),
+    ssoNote(),
+    ssoBox,
     form({}, [
       h('label', { for: 'username' }, 'Username'),
       h('input', { id: 'username', name: 'username', type: 'text', autocomplete: 'username', required: true, autofocus: true }),
@@ -4770,13 +4789,14 @@ async function users(main) {
   const act = async (fn) => { try { const note = await fn(); if (note) toast(note); route(); } catch (e) { toast(e.message, 'err'); } };
   const rows = list.map(u => h('tr', {},
     h('td', {}, h('b', {}, u.username), u.id === ME.user.id ? ' (you)' : '', u.disabled ? ' ' : null, u.disabled ? h('span', { class: 'badge bad' }, 'disabled') : null),
-    h('td', {}, u.role),
+    h('td', {}, u.role, u.sso ? ' ' : null, u.sso ? h('span', { class: 'badge', title: 'Signs in with single sign-on' }, 'SSO') : null),
     h('td', {}, u.mfa_enrolled ? h('span', { class: 'badge ok' }, 'on · ' + u.recovery_codes_left + ' recovery codes') : h('span', { class: 'badge' }, 'set up at next sign-in')),
     h('td', {}, fmtTime(u.created_at)),
     h('td', {}, h('div', { class: 'row' },
       h('button', { class: 'link', onclick: () => editUser(u) }, 'Edit'),
       h('button', { class: 'link', onclick: () => act(() => api('PATCH', '/users/' + u.id, { disabled: !u.disabled })) }, u.disabled ? 'Enable' : 'Disable'),
       h('button', { class: 'link', onclick: () => tempPassword(u) }, 'Set password'),
+      u.sso ? h('button', { class: 'link', onclick: async () => (await ask('Unlink ' + u.username + ' from single sign-on? Their next sign-in with the provider links them again if the email still matches.', 'Unlink')) && act(() => api('DELETE', '/users/' + u.id + '/sso')) }, 'Unlink SSO') : null,
       u.mfa_enrolled ? h('button', { class: 'link', onclick: async () => (await ask('Reset two-factor sign-in for ' + u.username + '? Their passkeys are removed and they set up the app again at their next sign-in.', 'Reset 2FA')) && act(() => api('POST', '/users/' + u.id + '/reset-mfa')) }, 'Reset 2FA') : null,
       u.id !== ME.user.id ? h('button', { class: 'link', onclick: async () => (await ask('Sign ' + u.username + ' out on every server? Their API tokens keep working; revoke those under Your account > API tokens.', 'Sign out')) && act(() => api('POST', '/users/' + u.id + '/sign-out')) }, 'Sign out') : null,
       u.id !== ME.user.id ? h('button', { class: 'link danger', onclick: async () => (await ask('Delete ' + u.username + '? Their API tokens stop working.', 'Delete user')) && act(() => api('DELETE', '/users/' + u.id)) }, 'Delete') : null))));
@@ -4802,7 +4822,8 @@ async function users(main) {
         const d = dialog('Added ' + name, [inviteBox(name + ' can sign in now.', name, pass),
           h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', onclick: () => d.close() }, 'Done'))]);
         d.addEventListener('close', () => route());
-      })));
+      })),
+    await ssoCard());
 
   function editUser(u) {
     const p = permPicker(u.role, u.perms || []);
@@ -4832,6 +4853,65 @@ async function users(main) {
         h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', onclick: () => d2.close() }, 'Done'))]);
     }));
   }
+}
+
+// ssoCard sets up sign-in with an OpenID Connect provider.
+async function ssoCard() {
+  let c;
+  try { c = await api('GET', '/sso'); } catch (e) { return h('div', { class: 'card' }, h('h2', {}, 'Single sign-on'), msg('err', e.message)); }
+  const callback = location.origin + '/api/v1/auth/sso/callback';
+  const out = h('div');
+  const domains = h('input', { id: 'ssodom', name: 'ssodom', type: 'text', value: (c.domains || []).join(', '), placeholder: 'example.com', spellcheck: 'false' });
+  const autoBox = h('input', { type: 'checkbox', id: 'ssoauto', name: 'ssoauto', checked: c.auto_create });
+  const read = (f) => {
+    const body = { name: val(f, 'ssoname').trim(), issuer: val(f, 'ssoiss').trim(), client_id: val(f, 'ssoid').trim(), redirect_url: callback,
+      trust_mfa: f.querySelector('#ssomfa').checked, auto_create: autoBox.checked, domains: domains.value.split(/[\s,]+/).filter(Boolean) };
+    const secret = val(f, 'ssosec');
+    if (secret || !c.has_secret) body.client_secret = secret;
+    return body;
+  };
+  const fields = [
+    h('p', { class: 'muted' }, 'Let people sign in with Google, Microsoft Entra ID, Authentik, Keycloak, Okta or another OpenID Connect provider. Register DNServ there as a web app with this redirect address:'),
+    h('div', { class: 'row' }, h('code', { id: 'ssocb' }, callback),
+      h('button', { type: 'button', class: 'link', onclick: (ev) => { navigator.clipboard.writeText(callback).then(() => { ev.target.textContent = 'Copied'; }); } }, 'Copy')),
+    c.enabled && c.redirect_url !== callback ? msg('warn', 'Saved for ' + c.redirect_url + '. Saving here switches it to this address.') : null,
+    h('label', { for: 'ssoname' }, 'Button name'),
+    h('input', { id: 'ssoname', name: 'ssoname', type: 'text', value: c.name || '', placeholder: 'Google', maxlength: 40 }),
+    h('label', { for: 'ssoiss' }, 'Issuer address'),
+    h('input', { id: 'ssoiss', name: 'ssoiss', type: 'url', value: c.issuer || '', placeholder: 'https://accounts.google.com', required: true, spellcheck: 'false' }),
+    h('p', { class: 'muted small' }, 'Microsoft: https://login.microsoftonline.com/<tenant id>/v2.0. Authentik: https://<host>/application/o/<app>/.'),
+    h('label', { for: 'ssoid' }, 'Client ID'),
+    h('input', { id: 'ssoid', name: 'ssoid', type: 'text', value: c.client_id || '', required: true, spellcheck: 'false', autocomplete: 'off' }),
+    h('label', { for: 'ssosec' }, 'Client secret'),
+    h('input', { id: 'ssosec', name: 'ssosec', type: 'password', autocomplete: 'new-password', placeholder: c.has_secret ? 'Saved (leave empty to keep it)' : '' }),
+    h('p', { class: 'muted small' }, 'People are matched to a DNServ user whose username is their email address (checked by the provider) or their username there. After the first sign-in they stay linked to that account.'),
+    h('label', { class: 'inline' }, h('input', { type: 'checkbox', id: 'ssomfa', name: 'ssomfa', checked: c.trust_mfa }), 'The provider already requires two-factor sign-in, so don\u2019t ask for DNServ\u2019s code too'),
+    h('label', { class: 'inline' }, autoBox, 'Add new people as viewers the first time they sign in'),
+    h('label', { for: 'ssodom' }, 'Only from these email domains'),
+    domains,
+    out,
+    h('div', { class: 'actions' },
+      h('button', { class: 'primary', type: 'submit' }, c.enabled ? 'Save' : 'Turn on'),
+      h('button', { type: 'button', onclick: async (ev) => {
+        const f = ev.target.closest('form');
+        fill(out, h('p', { class: 'muted' }, 'Checking…'));
+        try {
+          const r = await api('POST', '/sso/test', read(f));
+          fill(out, r.ok ? msg('ok', 'Found the provider. Its sign-in page is ' + r.authorization_endpoint + '.' + (r.warning ? ' ' + r.warning : '')) : msg('err', 'Couldn\u2019t read the provider: ' + r.error));
+        } catch (e) { fill(out, msg('err', e.message)); }
+      } }, 'Test'),
+      c.enabled ? h('button', { type: 'button', class: 'danger', onclick: async () => {
+        if (!(await ask('Turn off single sign-on? People sign in with their DNServ password and code again.', 'Turn off'))) return;
+        try { await api('DELETE', '/sso'); toast('Single sign-on is off.'); route(); } catch (e) { toast(e.message, 'err'); }
+      } }, 'Turn off') : null),
+  ];
+  return h('div', { class: 'card', id: 'card-sso' },
+    h('h2', {}, 'Single sign-on ', c.enabled ? h('span', { class: 'badge ok' }, 'on' + (c.linked_users ? ' \u00b7 ' + c.linked_users + ' linked' : '')) : null),
+    form({}, fields, async (f) => {
+      await api('PUT', '/sso', read(f));
+      toast('Single sign-on saved.');
+      route();
+    }));
 }
 
 // ---------- cluster ----------

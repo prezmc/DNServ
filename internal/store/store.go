@@ -52,6 +52,9 @@ type State struct {
 	// BackupSMB is a network share (Windows, NAS) the leader also writes
 	// each scheduled backup to (nil: none). Kept like BackupS3.
 	BackupSMB *SMBTarget `json:"backup_smb,omitempty"`
+	// SSO is the single sign-on provider (nil: off). Holds a secret, so
+	// it is kept like BackupS3.
+	SSO *SSOConfig `json:"sso,omitempty"`
 	// QueryExport is where every node also sends each query (nil:
 	// nowhere). Kept like BackupS3: out of settings and backups.
 	QueryExport *QueryExport `json:"query_export,omitempty"`
@@ -267,6 +270,10 @@ type User struct {
 	// phone or a security key. They are added after the authenticator
 	// app, which stays as the fallback.
 	Passkeys []Passkey `json:"passkeys,omitempty"`
+
+	// SSOSubject ties the user to a single sign-on account
+	// (SSOSubject()); set the first time they sign in that way.
+	SSOSubject string `json:"sso_subject,omitempty"`
 }
 
 // Passkey is one registered WebAuthn credential. Only its public key is
