@@ -128,3 +128,33 @@ resolver by IP. On your router or firewall:
    `8.8.8.8` still reaches it.
 
 [Back to the README](../README.md)
+
+## What blocked sites show
+
+Under **Filtering → Blocklists**, **Blocked domains answer with** sets what
+a blocked name gets:
+
+- **0.0.0.0 / ::** (the default): apps fail at once, the fastest choice.
+- **Domain does not exist (NXDOMAIN)** or **Refused**: for apps that
+  handle those better.
+- **A page that says the site is blocked**: blocked names point at a
+  DNServ server, which shows a short page with the site's name, why it is
+  blocked (a blocklist, a blocked service, a group's rule or a schedule),
+  the device group, and an optional note of yours, such as who to ask.
+  Every server shows the page, so give the address of any of them, or a
+  floating address.
+
+The page has one big limit: **browsers only show it for sites opened over
+plain `http://`.** Almost every site uses HTTPS, and for those the
+browser expects the real site's certificate and shows its own security
+warning instead. No DNS server can get around that without installing its
+own certificate authority on every device, which DNServ doesn't do. Pi-hole
+dropped its block page for this reason. The page is still worth having
+where people should know a block is on purpose, for example on a school
+or office network, or for links and apps that use plain HTTP.
+
+It needs port 80 open to the server. In `docker-compose.yml`, remove the
+`#` in front of the `80:80` line and run `docker compose up -d`. If port
+80 is already taken on the server, the dashboard says the page isn't
+showing, and blocked names still fail at once. The listen address is
+`http.block_page_listen` (`DNSERV_BLOCK_PAGE_LISTEN`, default `:80`).

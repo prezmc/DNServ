@@ -101,7 +101,7 @@ func New(cfg config.Config, c *cache.Cache, f Filter, r Resolver, log *slog.Logg
 		cfg: cfg, cache: c, filter: f, log: log, Metrics: NewMetrics(),
 		refreshCtx: ctx, refreshCancel: cancel,
 	}
-	s.live.Store(&live{resolver: r, allowed: allowed, filtering: cfg.Filtering})
+	s.live.Store(newLive(r, allowed, cfg.Filtering))
 	if cfg.DNS.RateLimit > 0 {
 		s.limiter = newRateLimiter(cfg.DNS.RateLimit)
 	}
@@ -112,6 +112,20 @@ type live struct {
 	resolver  Resolver
 	allowed   []netip.Prefix
 	filtering config.FilteringConfig
+	// pageV4 and pageV6 are the block page addresses ("page" mode),
+	// parsed once; the unspecified address where none is set.
+	pageV4, pageV6 net.IP
+}
+
+func newLive(r Resolver, allowed []netip.Prefix, fc config.FilteringConfig) *live {
+	l := &live{resolver: r, allowed: allowed, filtering: fc, pageV4: net.IPv4zero.To4(), pageV6: net.IPv6zero}
+	if a, err := netip.ParseAddr(fc.BlockPage.IPv4); err == nil && a.Is4() {
+		l.pageV4 = a.AsSlice()
+	}
+	if a, err := netip.ParseAddr(fc.BlockPage.IPv6); err == nil && a.Is6() {
+		l.pageV6 = a.AsSlice()
+	}
+	return l
 }
 
 // Apply switches the resolver (nil keeps the current one), allowed client
@@ -126,7 +140,7 @@ func (s *Server) Apply(r Resolver, allowedNets []string, fc config.FilteringConf
 	if r == nil {
 		r = cur.resolver
 	}
-	s.live.Store(&live{resolver: r, allowed: allowed, filtering: fc})
+	s.live.Store(newLive(r, allowed, fc))
 	if flush && s.cache != nil {
 		s.cache.Flush()
 	}
@@ -598,16 +612,29 @@ func (s *Server) blockSOA(zone string) dns.RR {
 
 func (s *Server) blocked(req *dns.Msg) *dns.Msg {
 	q := req.Question[0]
-	ttl := uint32(s.live.Load().filtering.BlockTTL / time.Second)
+	l := s.live.Load()
+	ttl := uint32(l.filtering.BlockTTL / time.Second)
 	m := new(dns.Msg)
 	m.SetReply(req)
 	m.Authoritative = false
-	switch s.live.Load().filtering.BlockMode {
+	switch l.filtering.BlockMode {
 	case "nxdomain":
 		m.Rcode = dns.RcodeNameError
 		m.Ns = []dns.RR{s.blockSOA(q.Name)}
 	case "refused":
 		m.Rcode = dns.RcodeRefused
+	case "page":
+		hdr := dns.RR_Header{Name: q.Name, Class: dns.ClassINET, Ttl: ttl}
+		switch q.Qtype {
+		case dns.TypeA:
+			hdr.Rrtype = dns.TypeA
+			m.Answer = []dns.RR{&dns.A{Hdr: hdr, A: l.pageV4}}
+		case dns.TypeAAAA:
+			hdr.Rrtype = dns.TypeAAAA
+			m.Answer = []dns.RR{&dns.AAAA{Hdr: hdr, AAAA: l.pageV6}}
+		default:
+			m.Ns = []dns.RR{s.blockSOA(q.Name)}
+		}
 	default: // null_ip
 		hdr := dns.RR_Header{Name: q.Name, Class: dns.ClassINET, Ttl: ttl}
 		switch q.Qtype {
@@ -831,4 +858,18 @@ func isPrivateReverse(name string) bool {
 		return name == strings.Repeat("0.", 31)+"1.ip6.arpa" // ::1
 	}
 	return false
+}
+
+// Explain says why name is blocked for client right now, the way a
+// query would be decided (pause aside), and which device group applied
+// ("" for none). For the block page.
+func (s *Server) Explain(name string, client netip.Addr) (filter.Match, string) {
+	name = filter.Normalize(name)
+	g := s.policy.Load().For(client)
+	var now time.Time
+	group := ""
+	if g != nil {
+		now, group = s.localNow(), g.Name
+	}
+	return s.check(g, name, now), group
 }

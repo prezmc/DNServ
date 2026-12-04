@@ -30,6 +30,7 @@ import (
 	"github.com/prezmc/dnserv/internal/api"
 	"github.com/prezmc/dnserv/internal/auth"
 	"github.com/prezmc/dnserv/internal/backup"
+	"github.com/prezmc/dnserv/internal/blockpage"
 	"github.com/prezmc/dnserv/internal/cache"
 	"github.com/prezmc/dnserv/internal/certs"
 	"github.com/prezmc/dnserv/internal/cluster"
@@ -263,6 +264,9 @@ func run() error {
 	if err := srv.Start(); err != nil {
 		return err
 	}
+	blocks := blockpage.New(srv.Explain, log.With("component", "blockpage"))
+	syncBlockPage(blocks, cfg, log)
+	defer blocks.Stop()
 	// Dashboard HTTPS: off until turned on in Settings.
 	httpsMgr := &certs.Manager{
 		DataDir:  cfg.DataDir,
@@ -527,6 +531,9 @@ func run() error {
 			_, err := net.InterfaceByName(ifc)
 			out["tunnel_interface_present"] = err == nil
 		}
+		// Where the block page is served ("" when it isn't), so the
+		// dashboard can say when it couldn't start.
+		out["block_page"] = blocks.Running()
 		out["started_at"] = started.UTC()
 		if set.tunnel != nil {
 			ok, why := set.tunnel.Up()
@@ -651,6 +658,7 @@ func run() error {
 				continue
 			}
 			applied = applySettings(ctx, applied, next, srv, engine, &up, log)
+			syncBlockPage(blocks, applied, log)
 		}
 	}()
 
@@ -1161,6 +1169,18 @@ func (r *resolverSet) close(keep *unboundProc) {
 	r.cancel()
 	if r.unbound != nil && r.unbound != keep {
 		r.unbound.stop()
+	}
+}
+
+// syncBlockPage serves the block page while block_mode is "page".
+func syncBlockPage(p *blockpage.Page, cfg config.Config, log *slog.Logger) {
+	p.SetNote(cfg.Filtering.BlockPage.Note)
+	if cfg.Filtering.BlockMode != "page" || cfg.HTTP.BlockPageListen == "" {
+		p.Stop()
+		return
+	}
+	if err := p.Start(cfg.HTTP.BlockPageListen); err != nil {
+		log.Error("block page: can't listen; blocked sites will fail to open instead", "addr", cfg.HTTP.BlockPageListen, "err", err)
 	}
 }
 

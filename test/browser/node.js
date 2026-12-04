@@ -66,12 +66,12 @@ async function startNodeOnce() {
     res.writeHead(404); res.end();
   });
   await new Promise(r => lists.listen(0, '127.0.0.1', r));
-  const [dnsPort, httpPort, clusterPort, dotPort, dohPort] = await freePorts(5, [up.port, lists.address().port]);
+  const [dnsPort, httpPort, clusterPort, dotPort, dohPort, pagePort] = await freePorts(6, [up.port, lists.address().port]);
   const cfg = path.join(dir, 'dnserv.yaml');
   fs.writeFileSync(cfg, [
     'data_dir: ' + path.join(dir, 'data'),
     'dns:', '  listen: ["127.0.0.1:' + dnsPort + '"]', '  tls:', '    dot_listen: ["127.0.0.1:' + dotPort + '"]', '    doh_listen: ["127.0.0.1:' + dohPort + '"]',
-    'http:', '  listen: "127.0.0.1:' + httpPort + '"',
+    'http:', '  listen: "127.0.0.1:' + httpPort + '"', '  block_page_listen: "127.0.0.1:' + pagePort + '"',
     'cluster:', '  listen: "127.0.0.1:' + clusterPort + '"', '  advertise: "127.0.0.1:' + clusterPort + '"',
     'upstream:', '  mode: forward', '  servers: ["udp://127.0.0.1:' + up.port + '"]',
     'filtering:', '  lists: []', '',
@@ -83,7 +83,7 @@ async function startNodeOnce() {
   let exited = false;
   proc.once('exit', () => { exited = true; });
   const node = {
-    dir, dnsPort, httpPort, url: 'http://127.0.0.1:' + httpPort + '/',
+    dir, dnsPort, httpPort, pagePort, url: 'http://127.0.0.1:' + httpPort + '/',
     listURL: 'http://127.0.0.1:' + lists.address().port + '/list.txt',
     kidsListURL: 'http://127.0.0.1:' + lists.address().port + '/kids.txt',
     upstream: up, log,

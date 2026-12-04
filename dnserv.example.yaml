@@ -62,7 +62,11 @@ cache:
 
 filtering:
   enabled: true
-  block_mode: null_ip      # null_ip (0.0.0.0 / ::), nxdomain or refused
+  block_mode: null_ip      # null_ip (0.0.0.0 / ::), nxdomain, refused, or page
+  block_page:              # page mode: where blocked names point (http only)
+    ipv4: ""
+    ipv6: ""
+    note: ""
   block_ttl: 10s
   refresh_interval: 24h
   # Block public DNS-over-HTTPS resolvers and iCloud Private Relay so
@@ -81,6 +85,7 @@ filtering:
 
 http:
   listen: ":8080"          # /healthz, /readyz, /metrics
+  block_page_listen: ":80" # the block page, while block_mode is page
 
 # Node-to-node traffic for clustering (mutual TLS). Add a node from the
 # dashboard under Cluster; nothing here is needed for that.

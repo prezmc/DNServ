@@ -45,6 +45,7 @@ lab.
 | Forwarding, cache, serve-stale, prefetch | `server.TestForwardAndCache`, `server.TestServeStaleWhenUpstreamFails`, `cache.*` | DNS answers through the fake upstream | yes |
 | Cache size and how full it is | `cache.TestFill`, `cache.TestResize`, `api.TestCacheAndBeaconEndpoints` | performance shows how full the cache is | |
 | Upstream strategies, failover, DoH/DoT upstreams | `upstream.TestStrategies`, `upstream.TestFailover`, `upstream.TestDoH`, `upstream.TestRecoversAfterFailure` | | |
+| Block page | `server.TestBlockPageMode`, `blockpage.TestPage`, `blockpage.TestStartStop`, `config.TestBlockPageValidation` | block page: blocked sites point at a page that says why | |
 | Recursive mode (bundled Unbound) | `recursive.TestUnboundLifecycle` (CI installs Unbound) | | |
 | Tunnel mode | `recursive.TestTunnelStates`, `config.TestTunnelValidation` | | |
 | DNS over HTTPS / TLS for devices | `server.TestDoHGetAndPost`, `server.TestDoT` | | |

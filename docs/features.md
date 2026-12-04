@@ -98,6 +98,10 @@ Everything DNServ does today, in more detail than the README.
   permissions you pick. Each shows when and from where it was last used,
   and you can rename it or change its permissions without replacing it.
   See [Automating DNServ](automation.md).
+- **Block page** (optional): blocked names can point at a page that says
+  why the site is blocked, with your own note. Plain HTTP only, since
+  browsers show their own certificate warning for HTTPS sites. See
+  [Filtering](filtering.md#what-blocked-sites-show).
 - **Pause filtering** from the Dashboard for 1, 5, 15 or 30 minutes, an
   hour, or until you turn it back on, on every server at once or just one.
   A banner counts down and turns it back on in one click. The pause goes

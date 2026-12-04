@@ -137,6 +137,47 @@ func TestBlockModes(t *testing.T) {
 	}
 }
 
+// TestBlockPageMode points blocked names at the block page address,
+// with :: for IPv6 when no IPv6 address is set, and explains the block.
+func TestBlockPageMode(t *testing.T) {
+	up := &fakeResolver{}
+	s, addr := newTestServer(t, func(c *config.Config) {
+		c.Filtering.BlockMode = "page"
+		c.Filtering.BlockPage = config.BlockPage{IPv4: "192.168.1.10"}
+	}, up)
+	r := query(t, addr, "tracker.ads.example", dns.TypeA, "udp")
+	if len(r.Answer) != 1 || !r.Answer[0].(*dns.A).A.Equal(net.ParseIP("192.168.1.10")) {
+		t.Fatalf("want the block page address, got %v", r)
+	}
+	r = query(t, addr, "tracker.ads.example", dns.TypeAAAA, "udp")
+	if len(r.Answer) != 1 || !r.Answer[0].(*dns.AAAA).AAAA.Equal(net.IPv6zero) {
+		t.Fatalf("want ::, got %v", r)
+	}
+	r = query(t, addr, "tracker.ads.example", dns.TypeMX, "udp")
+	if len(r.Answer) != 0 || len(r.Ns) != 1 {
+		t.Fatalf("want no data, got %v", r)
+	}
+	if m, _ := s.Explain("TRACKER.ads.example.", netip.MustParseAddr("192.168.1.20")); !m.Blocked {
+		t.Fatal("Explain: not blocked")
+	}
+	if m, _ := s.Explain("fine.example", netip.MustParseAddr("192.168.1.20")); m.Blocked {
+		t.Fatal("Explain: blocked a fine name")
+	}
+	// Settings changes swap the address without a restart.
+	fc := s.live.Load().filtering
+	fc.BlockPage = config.BlockPage{IPv4: "10.0.0.5", IPv6: "fd00::5"}
+	if err := s.Apply(nil, nil, fc, false); err != nil {
+		t.Fatal(err)
+	}
+	r = query(t, addr, "tracker.ads.example", dns.TypeAAAA, "udp")
+	if len(r.Answer) != 1 || !r.Answer[0].(*dns.AAAA).AAAA.Equal(net.ParseIP("fd00::5")) {
+		t.Fatalf("want fd00::5, got %v", r)
+	}
+	if up.calls.Load() != 0 {
+		t.Fatal("blocked query must not reach upstream")
+	}
+}
+
 func TestServeStaleWhenUpstreamFails(t *testing.T) {
 	up := &fakeResolver{}
 	s, addr := newTestServer(t, nil, up)

@@ -636,6 +636,37 @@ step('a viewer signs in, sets up two-factor and can only look', async () => {
   }
 });
 
+step('block page: blocked sites point at a page that says why', async () => {
+  const get = (host) => new Promise((resolve, reject) => {
+    const req = require('node:http').get({ host: '127.0.0.1', port: node.pagePort, path: '/', headers: { Host: host } }, res => {
+      let body = '';
+      res.on('data', d => { body += d; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+    });
+    req.on('error', reject);
+  });
+  const s0 = await api('GET', '/settings');
+  await api('PATCH', '/settings', { rules: [...(s0.effective.Filtering.Rules || []), '||page.blockme.test^'] });
+  await go('blocklists');
+  await page.locator('#bmode').selectOption('page');
+  await page.getByLabel('Address that shows the page (IPv4)').fill('127.0.0.1');
+  await page.getByLabel('Note on the page (optional)').fill('Ask the office manager.');
+  await page.locator('#bmode').locator('xpath=ancestor::form').getByRole('button', { name: 'Save' }).click();
+  await until('the block page address', async () => (await lookup(node.dnsPort, 'x.page.blockme.test')).a[0] === '127.0.0.1');
+  const r = await until('the block page', async () => { const x = await get('x.page.blockme.test'); return x.status === 403 && x; });
+  assert.match(r.body, /This site is blocked on this network/);
+  assert.match(r.body, /x\.page\.blockme\.test/);
+  assert.match(r.body, /a rule on this network/);
+  assert.match(r.body, /Ask the office manager\./);
+  // Back to 0.0.0.0: the page server stops.
+  await go('blocklists');
+  await page.locator('#bmode').selectOption('null_ip');
+  await page.locator('#bmode').locator('xpath=ancestor::form').getByRole('button', { name: 'Save' }).click();
+  await until('0.0.0.0 again', async () => (await lookup(node.dnsPort, 'y.page.blockme.test')).a[0] === '0.0.0.0');
+  await until('the page server to stop', async () => { try { await get('x.page.blockme.test'); return false; } catch (_) { return true; } });
+  await api('PATCH', '/settings', { rules: s0.effective.Filtering.Rules || [] });
+});
+
 step('pages fit a phone screen', async () => {
   await page.setViewportSize({ width: Number(process.env.PHONE_WIDTH) || 390, height: 844 });
   try {
