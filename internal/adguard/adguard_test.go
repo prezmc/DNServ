@@ -198,10 +198,10 @@ func TestBuildPlan(t *testing.T) {
 	}
 
 	up := sec(KeyUpstream)
-	if got := texts(up.Items); len(got) != 2 || got[0] != "https://dns.quad9.net/dns-query" || got[1] != "tls://1.1.1.1" {
+	if got := texts(up.Items); len(got) != 3 || got[0] != "https://dns.quad9.net/dns-query" || got[1] != "tls://1.1.1.1" || got[2] != "quic://dns.adguard-dns.com" {
 		t.Errorf("upstream: %v", got)
 	}
-	if !up.Default || len(up.Skipped) != 3 { // quic, loopback, [/lan/]
+	if !up.Default || len(up.Skipped) != 2 { // loopback, [/lan/]
 		t.Errorf("upstream default %v skipped %v", up.Default, texts(up.Skipped))
 	}
 	if ld := sec(KeyLocalDNS); len(ld.Items) != 1 || ld.Items[0].Text != "192.168.1.1" || !ld.Default {

@@ -3970,7 +3970,7 @@ async function settings(main, key) {
     showPlain();
     const custom = h('div', { hidden: prov !== 'custom' },
       h('label', { for: 'servers' }, 'Your servers, one per line'), servers,
-      h('p', { class: 'muted small' }, 'https://\u2026/dns-query for DNS over HTTPS (encrypted), tls://name for DNS over TLS (encrypted), or udp://192.168.1.2 for plain DNS to a resolver on your network.'), plainNote);
+      h('p', { class: 'muted small' }, 'https://\u2026/dns-query for DNS over HTTPS (encrypted), tls://name for DNS over TLS (encrypted), quic://name for DNS over QUIC (encrypted), or udp://192.168.1.2 for plain DNS to a resolver on your network.'), plainNote);
     const picker = h('select', { id: 'provider', name: 'provider', onchange: (ev) => {
       custom.hidden = ev.target.value !== 'custom';
       if (PROVIDERS[ev.target.value]) servers.value = PROVIDERS[ev.target.value].servers.join('\n');

@@ -24,6 +24,7 @@ the "What happens when" table is checked by the failover tests in
 |---|---|---|
 | 53 UDP and TCP | Your devices | DNS |
 | 853 TCP | Your devices (optional) | DNS over TLS (Android Private DNS and others) |
+| 853 UDP | Your devices (optional) | DNS over QUIC |
 | 443 TCP | You, and devices using DNS over HTTPS | Dashboard over HTTPS (`https://<name>/`) and DNS over HTTPS |
 | 8080 TCP | You, from your own network | Dashboard and setup |
 | 8081 TCP | The other DNServ server and the witness only | Keeping settings in sync. Encrypted and authenticated with the cluster's own certificates |
@@ -34,6 +35,7 @@ servers (ufw shown, with your network as `192.168.1.0/24`):
 ```sh
 sudo ufw allow from 192.168.1.0/24 to any port 53
 sudo ufw allow from 192.168.1.0/24 to any port 853 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 853 proto udp
 sudo ufw allow from 192.168.1.0/24 to any port 443 proto tcp
 sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
 sudo ufw allow from 192.168.1.20 to any port 8081 proto tcp   # the other server

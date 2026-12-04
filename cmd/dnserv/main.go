@@ -277,7 +277,7 @@ func run() error {
 		Off: strings.EqualFold(os.Getenv("DNSERV_HTTPS"), "off"),
 	}
 	httpsMgr.Apply(boot.HTTPS)
-	if tc := cfg.DNS.TLS; len(tc.DoTListen)+len(tc.DoHListen) > 0 {
+	if tc := cfg.DNS.TLS; len(tc.DoTListen)+len(tc.DoQListen)+len(tc.DoHListen) > 0 {
 		cert, fp, selfSigned, err := server.LoadOrCreateCert(tc, cfg.DataDir)
 		if err != nil {
 			return err

@@ -102,7 +102,7 @@ func fingerprint(c tls.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// StartEncrypted serves DNS over TLS and DNS over HTTPS on the configured
+// StartEncrypted serves DNS over TLS, DNS over QUIC and DNS over HTTPS on the configured
 // addresses.
 // When pick is set, it chooses the certificate for each connection
 // instead.
@@ -124,6 +124,14 @@ func (s *Server) StartEncrypted(cert tls.Certificate, pick func(*tls.ClientHello
 		s.servers = append(s.servers, srv)
 		s.mu.Unlock()
 		s.log.Info("dns over tls listening", "addr", ln.Addr())
+	}
+
+	// DNS over QUIC is new: a port it can't have (taken, or below 1024
+	// without the right) is logged, not fatal, so the rest still starts.
+	for _, addr := range tc.DoQListen {
+		if err := s.startDoQ(addr, base); err != nil {
+			s.log.Error("dns over quic not started", "err", err)
+		}
 	}
 
 	for _, addr := range tc.DoHListen {
