@@ -1155,14 +1155,25 @@ type resolverSet struct {
 
 // unboundProc is a running bundled Unbound.
 type unboundProc struct {
-	ub     *recursive.Unbound
+	ub *recursive.Unbound
+	// kind is "recursive" (to the root servers, for recursive and tunnel
+	// modes) or "validate" (forward mode with DNSSEC checks, sending
+	// queries to bridge).
+	kind   string
+	bridge *recursive.Bridge
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
 }
 
 func (p *unboundProc) stop() {
-	p.once.Do(func() { p.cancel(); <-p.done })
+	p.once.Do(func() {
+		p.cancel()
+		<-p.done
+		if p.bridge != nil {
+			p.bridge.Stop()
+		}
+	})
 }
 
 // close stops the set's background work, and its Unbound unless keep is
@@ -1175,8 +1186,9 @@ func (r *resolverSet) close(keep *unboundProc) {
 }
 
 // buildResolver builds the upstream path for cfg. A running Unbound is
-// reused when the new mode needs one too, since its config doesn't depend
-// on upstream settings.
+// reused when the new mode needs the same kind, since its config doesn't
+// depend on the upstream servers (a validating one just gets its bridge
+// pointed at the new servers).
 func buildResolver(ctx context.Context, cfg config.Config, log *slog.Logger, reuse *unboundProc) (*resolverSet, error) {
 	u := cfg.Upstream
 	sctx, cancel := context.WithCancel(ctx)
@@ -1194,31 +1206,22 @@ func buildResolver(ctx context.Context, cfg config.Config, log *slog.Logger, reu
 		}
 		return g, err
 	}
-	if u.Mode == "forward" {
-		g, err := forward()
-		if err != nil {
-			return fail(err)
+	// startUnbound runs the bundled Unbound, or reuses the running one
+	// when it is the same kind.
+	startUnbound := func(kind string, opts recursive.Options, bridge *recursive.Bridge) error {
+		if reuse != nil && reuse.kind == kind {
+			set.unbound = reuse
+			return nil
 		}
-		set.resolver = g
-		return set, nil
-	}
-
-	// recursive and tunnel: run the bundled Unbound.
-	if reuse != nil {
-		set.unbound = reuse
-	} else {
 		r := u.Recursive
-		opts := recursive.Options{
-			Binary: r.Binary, Dir: filepath.Join(cfg.DataDir, "unbound"), Port: r.Port,
-			Threads: r.Threads, CacheMB: r.CacheMB, ServeExpired: cfg.Cache.ServeStale,
-		}
-		ub := recursive.New(opts, log.With("component", "unbound"))
+		opts.Binary, opts.Threads, opts.CacheMB, opts.ServeExpired = r.Binary, r.Threads, r.CacheMB, cfg.Cache.ServeStale
+		ub := recursive.New(opts, log.With("component", "unbound", "kind", kind))
 		confPath, err := ub.Prepare()
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		uctx, ucancel := context.WithCancel(ctx)
-		p := &unboundProc{ub: ub, cancel: ucancel, done: make(chan struct{})}
+		p := &unboundProc{ub: ub, kind: kind, bridge: bridge, cancel: ucancel, done: make(chan struct{})}
 		set.unbound = p
 		go func() {
 			defer close(p.done)
@@ -1230,6 +1233,46 @@ func buildResolver(ctx context.Context, cfg config.Config, log *slog.Logger, reu
 		if err != nil {
 			log.Error("unbound is not answering yet; DNS will SERVFAIL until it is", "err", err)
 		}
+		return nil
+	}
+	if u.Mode == "forward" {
+		g, err := forward()
+		if err != nil {
+			return fail(err)
+		}
+		if !u.DNSSEC {
+			set.resolver = g
+			return set, nil
+		}
+		// DNSSEC checks: the upstream servers' answers go through a
+		// validating Unbound. Its ports sit next to the recursive one's,
+		// so switching modes can run both for a moment.
+		if reuse != nil && reuse.kind == "validate" {
+			reuse.bridge.SetTarget(g)
+			set.unbound = reuse
+		} else {
+			br := recursive.NewBridge(g, u.Timeout, log.With("component", "dnssec-bridge"))
+			if err := br.Start(u.Recursive.Port + 2); err != nil {
+				return fail(fmt.Errorf("dnssec bridge: %w", err))
+			}
+			opts := recursive.Options{Dir: filepath.Join(cfg.DataDir, "unbound-validate"), Port: u.Recursive.Port + 1, ForwardTo: br.Addr()}
+			if err := startUnbound("validate", opts, br); err != nil {
+				br.Stop()
+				return fail(err)
+			}
+		}
+		local, err := upstream.NewGroup([]string{"udp://" + set.unbound.ub.Addr()}, nil, u.Timeout, log)
+		if err != nil {
+			return fail(err)
+		}
+		local.SetLabel("DNSSEC check (Unbound)")
+		set.resolver = local
+		return set, nil
+	}
+
+	// recursive and tunnel: run the bundled Unbound.
+	if err := startUnbound("recursive", recursive.Options{Dir: filepath.Join(cfg.DataDir, "unbound"), Port: u.Recursive.Port}, nil); err != nil {
+		return fail(err)
 	}
 	local, err := upstream.NewGroup([]string{"udp://" + set.unbound.ub.Addr()}, nil, u.Timeout, log)
 	if err != nil {

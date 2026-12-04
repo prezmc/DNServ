@@ -1036,6 +1036,8 @@ func clearField(s *Settings, f string) error {
 		s.UpstreamServers = nil
 	case "upstream_strategy":
 		s.UpstreamStrategy = nil
+	case "upstream_dnssec":
+		s.UpstreamDNSSEC = nil
 	case "tunnel_interface":
 		s.TunnelInterface = nil
 	case "tunnel_expected_egress":

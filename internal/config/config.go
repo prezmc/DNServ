@@ -98,6 +98,12 @@ type UpstreamConfig struct {
 	// fallbacks), "round_robin" (take turns) or "parallel" (ask them all,
 	// use the first answer).
 	Strategy string `yaml:"strategy"`
+	// DNSSEC, in forward mode, checks DNSSEC signatures here as well as at
+	// the upstream servers: answers go through the bundled Unbound as a
+	// validating forwarder, so a tampered answer is refused even if an
+	// upstream server or the path to it can't be trusted. Recursive and
+	// tunnel modes always validate.
+	DNSSEC bool `yaml:"dnssec"`
 	// Bootstrap resolvers used only to look up the hostnames of DoH/DoT
 	// servers. Must be IP addresses.
 	Bootstrap []string      `yaml:"bootstrap"`
@@ -347,6 +353,11 @@ func (c *Config) ApplyEnv(getenv func(string) string) error {
 	set("DNSERV_UPSTREAM_MODE", func(v string) error { c.Upstream.Mode = v; return nil })
 	set("DNSERV_UPSTREAM_SERVERS", func(v string) error { c.Upstream.Servers = list(v); return nil })
 	set("DNSERV_UPSTREAM_STRATEGY", func(v string) error { c.Upstream.Strategy = v; return nil })
+	set("DNSERV_UPSTREAM_DNSSEC", func(v string) error {
+		b, err := strconv.ParseBool(v)
+		c.Upstream.DNSSEC = b
+		return err
+	})
 	set("DNSERV_TUNNEL_INTERFACE", func(v string) error { c.Upstream.Tunnel.Interface = v; return nil })
 	set("DNSERV_TUNNEL_EXPECTED_EGRESS", func(v string) error { c.Upstream.Tunnel.ExpectedEgress = list(v); return nil })
 	set("DNSERV_TUNNEL_ON_DOWN", func(v string) error { c.Upstream.Tunnel.OnDown = v; return nil })
@@ -388,6 +399,15 @@ func (c Config) Validate() error {
 		for _, s := range c.Upstream.Servers {
 			if err := validateUpstream(s); err != nil {
 				errs = append(errs, fmt.Errorf("upstream.servers: %q: %w", s, err))
+			}
+		}
+		if r := c.Upstream.Recursive; c.Upstream.DNSSEC {
+			if r.Binary == "" {
+				errs = append(errs, errors.New("upstream.dnssec needs upstream.recursive.binary (the bundled Unbound)"))
+			}
+			// The DNSSEC check uses the two ports after this one.
+			if r.Port <= 0 || r.Port > 65533 {
+				errs = append(errs, errors.New("upstream.recursive.port must be 1-65533 when upstream.dnssec is on"))
 			}
 		}
 	case "recursive", "tunnel":

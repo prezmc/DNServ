@@ -156,6 +156,17 @@ step('every page opens without errors', async () => {
   await heading('Your account').waitFor();
 });
 
+step('the DNSSEC check is offered in forward mode only', async () => {
+  await go('upstream');
+  const box = page.getByLabel('Check DNSSEC signatures here too');
+  await box.waitFor();
+  assert.equal(await box.isChecked(), false, 'off by default');
+  await page.locator('input[name=mode][value=recursive]').check();
+  await box.waitFor({ state: 'hidden' });
+  await page.locator('input[name=mode][value=forward]').check();
+  await box.waitFor();
+});
+
 step('block a domain from the dashboard, then remove the rule', async () => {
   await go('');
   const card = page.locator('.d-check');

@@ -14,6 +14,23 @@ Everything DNServ does today, in more detail than the README.
   minimisation, randomized query case (0x20), aggressive NSEC, DNS rebinding
   protection, no EDNS Client Subnet. Unbound runs as a supervised child
   process on loopback and is restarted if it exits.
+- **DNSSEC checks in forward mode** (off by default; `upstream.dnssec`,
+  `DNSERV_UPSTREAM_DNSSEC`, or the checkbox under Network → Upstream &
+  cache). Forwarding servers like Cloudflare and Quad9 already validate
+  DNSSEC; this checks the signatures again on the DNServ node, so a forged
+  answer is refused (SERVFAIL) even if an upstream server, or something on
+  the way to it, can't be trusted. A second bundled Unbound runs as a
+  validating forwarder on loopback (`recursive.port` + 1) and sends its
+  queries through a small loopback bridge (`recursive.port` + 2) to your
+  upstream servers, so they still leave over DoH, DoT or DoQ, with the
+  same failover. Answers that check out carry the AD flag. Cost: one
+  loopback hop and Unbound's checks on lookups that miss DNServ's cache;
+  cached answers are unaffected. Reverse lookups for private addresses
+  and `home.arpa` are passed on unchecked, and domains forwarded to their
+  own servers (Local names) skip the check, so home network names keep
+  working. Other private names your upstream answers for (a router's
+  `.lan`, say) fail the check because the public DNS says they don't
+  exist: add those domains under Domains with their own DNS servers.
 - **Encrypted DNS for your devices.** DNS over TLS on port 853 (TCP), DNS
   over QUIC on port 853 (UDP, RFC 9250) and DNS over HTTPS on 443
   (`/dns-query`), alongside plain DNS on 53. DNS over QUIC keeps one

@@ -41,6 +41,8 @@ upstream:
     # - quic://dns.adguard-dns.com           # DNS over QUIC
   bootstrap: ["1.1.1.1:53", "1.0.0.1:53"]    # only to look up the names above
   timeout: 3s
+  dnssec: false            # forward mode: also check DNSSEC signatures here,
+                           # with the bundled Unbound (recursive.port + 1, + 2)
   recursive:
     binary: unbound
     port: 5335             # loopback only
