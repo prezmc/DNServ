@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -295,7 +296,7 @@ func (e *Exporter) sendSyslog(c *store.QueryExport, recs []Record) error {
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if e.sysConn == nil {
-			conn, err := net.DialTimeout(proto, c.Syslog, sendTimeout)
+			conn, err := dialSyslog(proto, c.Syslog)
 			if err != nil {
 				return err
 			}
@@ -320,7 +321,7 @@ func (e *Exporter) writeSyslog(proto, host string, recs []Record) error {
 	w := bufio.NewWriterSize(e.sysConn, 64<<10)
 	for _, r := range recs {
 		msg := syslogLine(host, r)
-		if proto == "tcp" {
+		if proto != "udp" { // TCP and TLS: octet counting (RFC 6587, 5425)
 			w.WriteString(strconv.Itoa(len(msg)))
 			w.WriteByte(' ')
 			w.Write(msg)
@@ -335,6 +336,22 @@ func (e *Exporter) writeSyslog(proto, host string, recs []Record) error {
 		}
 	}
 	return w.Flush()
+}
+
+// syslogTLS is the TLS setup for syslog over TLS; tests swap in their
+// own roots.
+var syslogTLS = &tls.Config{MinVersion: tls.VersionTLS12}
+
+// dialSyslog connects to a syslog server over udp, tcp or tls. Over TLS
+// the server's certificate must be valid for the name or address given.
+func dialSyslog(proto, addr string) (net.Conn, error) {
+	if proto != "tls" {
+		return net.DialTimeout(proto, addr, sendTimeout)
+	}
+	host, _, _ := net.SplitHostPort(addr)
+	cfg := syslogTLS.Clone()
+	cfg.ServerName = host
+	return tls.DialWithDialer(&net.Dialer{Timeout: sendTimeout}, "tcp", addr, cfg)
 }
 
 // syslogLine formats one RFC 5424 message.
@@ -358,12 +375,12 @@ func (e *Exporter) Test(c *store.QueryExport) error {
 		if proto == "" {
 			proto = "udp"
 		}
-		conn, err := net.DialTimeout(proto, c.Syslog, sendTimeout)
+		conn, err := dialSyslog(proto, c.Syslog)
 		if err != nil {
 			return fmt.Errorf("syslog: %w", err)
 		}
 		msg := syslogLine(hostname(node), r)
-		if proto == "tcp" {
+		if proto != "udp" {
 			msg = append([]byte(strconv.Itoa(len(msg))+" "), msg...)
 		}
 		conn.SetWriteDeadline(time.Now().Add(sendTimeout))

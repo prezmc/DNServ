@@ -21,7 +21,8 @@ type QueryExport struct {
 	// Syslog is host:port of a syslog server ("": none). Messages are RFC
 	// 5424 with the query as JSON.
 	Syslog string `json:"syslog,omitempty"`
-	// SyslogProto is "udp" (the default) or "tcp".
+	// SyslogProto is "udp" (the default), "tcp", or "tls" (TCP with TLS,
+	// RFC 5425; the server's certificate is checked).
 	SyslogProto string `json:"syslog_proto,omitempty"`
 	// URL receives batches of queries as JSON lines (NDJSON) by POST
 	// ("": none).
@@ -49,6 +50,9 @@ func (q *QueryExport) Clean() error {
 				return fmt.Errorf("%q isn't a server address like 192.168.1.30:514", q.Syslog)
 			}
 			host, port = strings.Trim(q.Syslog, "[]"), "514"
+			if strings.EqualFold(strings.TrimSpace(q.SyslogProto), "tls") {
+				port = "6514"
+			}
 		}
 		if host == "" || strings.ContainsAny(host, " /") {
 			return fmt.Errorf("%q isn't a server address like 192.168.1.30:514", q.Syslog)
@@ -58,9 +62,9 @@ func (q *QueryExport) Clean() error {
 	switch q.SyslogProto {
 	case "", "udp":
 		q.SyslogProto = ""
-	case "tcp":
+	case "tcp", "tls":
 	default:
-		return errors.New("syslog_proto must be udp or tcp")
+		return errors.New("syslog_proto must be udp, tcp or tls")
 	}
 	if q.URL != "" {
 		u, err := url.Parse(q.URL)
