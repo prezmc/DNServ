@@ -243,6 +243,31 @@ step('local names answer on DNS', async () => {
   assert.ok(!node.upstream.seen.includes('nas.home'), 'local names never go upstream');
 });
 
+step('queries can be sent to a syslog server', async () => {
+  const dgram = require('node:dgram');
+  const sock = dgram.createSocket('udp4');
+  const got = [];
+  sock.on('message', m => got.push(m.toString()));
+  await new Promise(r => sock.bind(0, '127.0.0.1', r));
+  try {
+    await go('general');
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Send queries to your log system' }) });
+    await card.locator('#xsys').fill('127.0.0.1:' + sock.address().port);
+    await card.getByRole('button', { name: 'Send a test' }).click();
+    await card.getByText('Sent. Look for test.dnserv.invalid').waitFor();
+    await card.getByRole('button', { name: 'Save', exact: true }).click();
+    await toastSays('Saved');
+    await lookup(node.dnsPort, 'exported.example');
+    await until('the exported query', async () => got.some(l => l.includes('"name":"exported.example"')));
+    assert.ok(got.some(l => l.includes('test.dnserv.invalid')), 'the test message arrived');
+    await go('general');
+    await page.locator('.card', { has: page.getByRole('heading', { name: 'Send queries to your log system' }) }).getByRole('button', { name: 'Turn off' }).click();
+    await toastSays('Query export turned off');
+  } finally {
+    sock.close();
+  }
+});
+
 step('pause filtering lets blocked names through, and resume undoes it', async () => {
   await go('');
   await page.getByRole('button', { name: 'Pause filtering' }).click();

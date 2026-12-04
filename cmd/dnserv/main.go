@@ -37,6 +37,7 @@ import (
 	"github.com/prezmc/dnserv/internal/filter"
 	"github.com/prezmc/dnserv/internal/geo"
 	"github.com/prezmc/dnserv/internal/policy"
+	"github.com/prezmc/dnserv/internal/qexport"
 	"github.com/prezmc/dnserv/internal/querylog"
 	"github.com/prezmc/dnserv/internal/recursive"
 	"github.com/prezmc/dnserv/internal/server"
@@ -368,6 +369,12 @@ func run() error {
 	cl.Handle(api.PeerAnalytics, adm.PeerHandler)
 	adm.CheckDomain = engine.Lookup
 	adm.AlsoOn = engine.AlsoOn
+	// Query export (syslog, HTTP): every node sends its own queries.
+	exporter := qexport.New(cl.Name, log.With("component", "export"))
+	defer exporter.Close()
+	exporter.Set(boot.QueryExport)
+	srv.SetExport(exporter)
+	adm.Export = exporter
 	adm.VirusTotal = virustotal.New(func() string { return st.State().VirusTotalKey })
 	adm.LookupName = srv.LookupName
 	clearLocal := func() int {
@@ -611,6 +618,9 @@ func run() error {
 					log.Warn("clearing countries failed", "err", err)
 				}
 			}
+		}
+		if !reflect.DeepEqual(old.QueryExport, new.QueryExport) {
+			exporter.Set(new.QueryExport)
 		}
 		if old.AbuseCHKey != new.AbuseCHKey {
 			intel.SetAbuseCHKey(new.AbuseCHKey)
