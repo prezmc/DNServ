@@ -126,7 +126,7 @@ Everything DNServ does today, in more detail than the README.
   `$client=` rules then follow the ID, whatever address it asks from; a
   device can have only IDs and no fixed address. The Query log names the
   device by its ID and lists its lookups from any address, the Devices
-  page counts them together, and query export includes `client_id`.
+  page counts them together.
   AdGuard Home ClientIDs come across in the importer.
 - **Analytics and query history.** Each node keeps its own query history
   in SQLite (`/data/history.db`): every query for 30 days and hourly
