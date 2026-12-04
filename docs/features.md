@@ -84,6 +84,20 @@ Everything DNServ does today, in more detail than the README.
   [Usage stats](usage-stats.md).
 - **Observable.** `/healthz`, `/readyz` and Prometheus `/metrics` (queries by
   outcome, latency histograms, cache and upstream stats).
+- **Send queries to your log system.** System → General → **Send queries
+  to your log system** sends a copy of every query (or only blocked ones)
+  to a syslog server (RFC 5424 over UDP or TCP, the query as JSON, blocked
+  lookups at notice) and/or a web address that takes JSON lines by POST
+  every couple of seconds (Vector, Fluent Bit, Logstash, Graylog, Splunk,
+  Loki through an agent), with an optional header and token. Each server
+  sends its own queries; each line has the time, node, client, name, type,
+  result, rcode, answer time, rule, list and upstream. **Send a test**
+  checks the settings before saving. Queries are queued and sent in the
+  background: if the receiver is slow or down they're counted and dropped,
+  never waited on, and the card shows what was sent, dropped or failed.
+  Admins only, since it sends who looked up what off the server. Shared
+  by every server; the token is never shown again and isn't in settings
+  history or backups.
 - **Accounts with mandatory two-factor sign-in.** Admins, power users (an
   admin picks what each one may change) and viewers. Every account must set
   up an authenticator app before it can do anything, and gets ten one-time
@@ -137,6 +151,19 @@ Everything DNServ does today, in more detail than the README.
   which rule and list. Give DNServ your router's address (`local_dns`) and
   it shows the names your router knows and answers local names such as
   `printer.lan` through it.
+- **Devices that change address.** A phone with a private Wi-Fi address,
+  a laptop whose lease changes, or a device on mobile data (with
+  `allowed_nets` letting it in) keeps its group if it has an **encrypted
+  DNS ID**: set one in the device's dialog (say `kids-ipad`) and point the
+  device at its own address, `https://<server>/dns-query/kids-ipad` (DNS
+  over HTTPS: iPhone and Mac configuration profiles, browsers, Windows),
+  or `kids-ipad.<server name>` for DNS over TLS (needs a certificate that
+  covers that name, such as a wildcard). The device's group, schedules and
+  `$client=` rules then follow the ID, whatever address it asks from; a
+  device can have only IDs and no fixed address. The Query log names the
+  device by its ID and lists its lookups from any address, the Devices
+  page counts them together.
+  AdGuard Home ClientIDs come across in the importer.
 - **Analytics and query history.** Each node keeps its own query history
   in SQLite (`/data/history.db`): every query for 30 days and hourly
   totals for 90 by default (System → General → Query history, admins only; 0

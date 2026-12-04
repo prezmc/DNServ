@@ -660,8 +660,26 @@ func apply(st *State, c Command) (any, *AuditEntry, error) {
 		if d.ID == "" || d.Name == "" || utf8.RuneCountInString(d.Name) > 64 {
 			return nil, nil, errors.New("a device needs a name of 1 to 64 characters")
 		}
-		if len(d.Addrs) == 0 {
-			return nil, nil, errors.New("a device needs at least one IP address")
+		if len(d.Addrs) == 0 && len(d.ClientIDs) == 0 {
+			return nil, nil, errors.New("a device needs at least one IP address or encrypted DNS ID")
+		}
+		seenID := map[string]bool{}
+		for i, id := range d.ClientIDs {
+			id = strings.ToLower(strings.TrimSpace(id))
+			if !ValidClientID(id) {
+				return nil, nil, fmt.Errorf("%q can't be an encrypted DNS ID (use letters, digits and hyphens, like kids-ipad)", d.ClientIDs[i])
+			}
+			if seenID[id] {
+				return nil, nil, fmt.Errorf("%s is listed twice", id)
+			}
+			seenID[id] = true
+			d.ClientIDs[i] = id
+			if other := st.DeviceByClientID(id); other != nil && other.ID != d.ID {
+				return nil, nil, fmt.Errorf("the ID %s already belongs to %q", id, other.Name)
+			}
+		}
+		if len(d.ClientIDs) > 8 {
+			return nil, nil, errors.New("at most 8 encrypted DNS IDs per device")
 		}
 		for i, a := range d.Addrs {
 			ip, err := netip.ParseAddr(strings.TrimSpace(a))
@@ -804,6 +822,9 @@ func apply(st *State, c Command) (any, *AuditEntry, error) {
 			return nil, nil, err
 		}
 		return applyDismiss(st, c, d)
+
+	case OpQueryExport:
+		return applyQueryExport(st, dec)
 
 	case OpVirusTotalKey:
 		var d VirusTotalKey

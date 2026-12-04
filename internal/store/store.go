@@ -52,6 +52,9 @@ type State struct {
 	// BackupSMB is a network share (Windows, NAS) the leader also writes
 	// each scheduled backup to (nil: none). Kept like BackupS3.
 	BackupSMB *SMBTarget `json:"backup_smb,omitempty"`
+	// QueryExport is where every node also sends each query (nil:
+	// nowhere). Kept like BackupS3: out of settings and backups.
+	QueryExport *QueryExport `json:"query_export,omitempty"`
 	// SetupDone is set when the first admin finishes MFA enrollment.
 	SetupDone bool `json:"setup_done"`
 	// VirusTotalKey is the owner's own VirusTotal API key ("": off). The
@@ -123,9 +126,14 @@ type UpdatePrefs struct {
 // Device is a named client on the network, recognized by its addresses.
 // Groups and policies attach to devices.
 type Device struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Addrs     []string  `json:"addrs"`
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Addrs []string `json:"addrs"`
+	// ClientIDs name the device when it uses encrypted DNS with its own
+	// address: https://<server>/dns-query/<id> for DNS over HTTPS, or
+	// <id>.<server name> for DNS over TLS and QUIC (with a certificate
+	// that covers it). They follow the device whatever IP it has.
+	ClientIDs []string  `json:"client_ids,omitempty"`
 	Group     string    `json:"group,omitempty"` // group id; empty = household defaults
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -184,6 +192,36 @@ type Schedule struct {
 	Rules    []string `json:"rules"`
 	// Services are blocked services (catalog ids) during the window.
 	Services []string `json:"services,omitempty"`
+}
+
+// DeviceByClientID returns the device with encrypted-DNS ID id, if any.
+func (st *State) DeviceByClientID(id string) *Device {
+	if id == "" {
+		return nil
+	}
+	for _, d := range st.Devices {
+		for _, c := range d.ClientIDs {
+			if c == id {
+				return d
+			}
+		}
+	}
+	return nil
+}
+
+// ValidClientID reports whether s can be a device's encrypted-DNS ID: 1
+// to 63 lower-case letters, digits and hyphens, not starting or ending
+// with a hyphen (so it works as a name label and in a URL path).
+func ValidClientID(s string) bool {
+	if s == "" || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // DeviceByAddr returns the device that owns addr, if any.

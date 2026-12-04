@@ -25,18 +25,20 @@ const (
 
 // Entry is one query.
 type Entry struct {
-	ID       uint64     `json:"id"`
-	Time     time.Time  `json:"time"`
-	Client   netip.Addr `json:"client"`
-	Name     string     `json:"name"`
-	Type     string     `json:"type"`
-	Result   string     `json:"result"`
-	Rcode    string     `json:"rcode"`
-	Answers  int        `json:"answers"`
-	Rule     string     `json:"rule,omitempty"` // matching rule for blocked or allowed names
-	List     string     `json:"list,omitempty"` // where the rule came from
-	Allowed  bool       `json:"allowed,omitempty"`
-	Duration float64    `json:"ms"`
+	ID     uint64     `json:"id"`
+	Time   time.Time  `json:"time"`
+	Client netip.Addr `json:"client"`
+	// ClientID is the device's encrypted-DNS ID, when it sent one.
+	ClientID string  `json:"client_id,omitempty"`
+	Name     string  `json:"name"`
+	Type     string  `json:"type"`
+	Result   string  `json:"result"`
+	Rcode    string  `json:"rcode"`
+	Answers  int     `json:"answers"`
+	Rule     string  `json:"rule,omitempty"` // matching rule for blocked or allowed names
+	List     string  `json:"list,omitempty"` // where the rule came from
+	Allowed  bool    `json:"allowed,omitempty"`
+	Duration float64 `json:"ms"`
 	// Upstream is the server that answered, for answers from upstream.
 	Upstream string `json:"upstream,omitempty"`
 	// Answer is the answer section as sent, for the long-term history to
@@ -47,11 +49,13 @@ type Entry struct {
 
 // Client summarizes one device's recent activity.
 type Client struct {
-	Addr      netip.Addr `json:"addr"`
-	Queries   int64      `json:"queries"`
-	Blocked   int64      `json:"blocked"`
-	FirstSeen time.Time  `json:"first_seen"`
-	LastSeen  time.Time  `json:"last_seen"`
+	Addr netip.Addr `json:"addr"`
+	// ClientID is the encrypted-DNS ID last sent from this address.
+	ClientID  string    `json:"client_id,omitempty"`
+	Queries   int64     `json:"queries"`
+	Blocked   int64     `json:"blocked"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
 }
 
 // maxClients bounds the per-client table (allowed_nets already limits
@@ -91,6 +95,9 @@ func (l *Log) Add(e Entry) {
 		l.clients[e.Client] = c
 	}
 	c.Queries++
+	if e.ClientID != "" {
+		c.ClientID = e.ClientID
+	}
 	if e.Result == Blocked {
 		c.Blocked++
 	}
@@ -112,10 +119,12 @@ func (l *Log) evictOldest() {
 // Filter selects entries. Zero values match everything.
 type Filter struct {
 	Clients []netip.Addr // any of these
-	Search  string       // substring of the name
-	Result  string       // a Result value, or "allowed" for names an allow rule let through
-	Before  uint64       // only entries with a smaller id (for paging)
-	Limit   int          // default 100, at most 1000
+	// ClientIDs also match entries with any of these encrypted-DNS IDs.
+	ClientIDs []string
+	Search    string // substring of the name
+	Result    string // a Result value, or "allowed" for names an allow rule let through
+	Before    uint64 // only entries with a smaller id (for paging)
+	Limit     int    // default 100, at most 1000
 }
 
 // Query returns matching entries, newest first.
@@ -134,7 +143,8 @@ func (l *Log) Query(f Filter) []Entry {
 		if f.Before != 0 && e.ID >= f.Before {
 			continue
 		}
-		if len(f.Clients) > 0 && !slices.Contains(f.Clients, e.Client) {
+		if (len(f.Clients) > 0 || len(f.ClientIDs) > 0) && !slices.Contains(f.Clients, e.Client) &&
+			(e.ClientID == "" || !slices.Contains(f.ClientIDs, e.ClientID)) {
 			continue
 		}
 		if f.Search != "" && !strings.Contains(e.Name, f.Search) {

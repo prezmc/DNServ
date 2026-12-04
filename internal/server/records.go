@@ -98,7 +98,7 @@ func (s *Server) SetRecords(t *Records) {
 // recordAnswer answers from the local records. ok is false when the name
 // has none. An alias to a name outside the records is looked up as usual
 // (cache, filters, upstream) and its answer appended.
-func (s *Server) recordAnswer(req *dns.Msg, name string, client netip.Addr) (*dns.Msg, bool) {
+func (s *Server) recordAnswer(req *dns.Msg, name string, client netip.Addr, id string) (*dns.Msg, bool) {
 	t := s.records.Load()
 	if t == nil {
 		return nil, false
@@ -142,7 +142,7 @@ func (s *Server) recordAnswer(req *dns.Msg, name string, client netip.Addr) (*dn
 				if o := req.IsEdns0(); o != nil {
 					sub.SetEdns0(o.UDPSize(), o.Do())
 				}
-				resp, _, _, _ := s.resolve(sub, client)
+				resp, _, _, _ := s.resolve(sub, client, id)
 				m.Answer = append(m.Answer, resp.Answer...)
 				m.Ns = resp.Ns
 				m.Rcode = resp.Rcode

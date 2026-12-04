@@ -53,10 +53,14 @@ func (a *API) hostname(ctx context.Context, addr netip.Addr) string {
 
 // deviceView merges a named device with what the query log has seen.
 type deviceView struct {
-	ID        string    `json:"id,omitempty"` // empty for devices seen but not named
-	Name      string    `json:"name"`
-	Hostname  string    `json:"hostname,omitempty"` // from the router
-	Addrs     []string  `json:"addrs"`
+	ID        string   `json:"id,omitempty"` // empty for devices seen but not named
+	Name      string   `json:"name"`
+	Hostname  string   `json:"hostname,omitempty"` // from the router
+	Addrs     []string `json:"addrs"`
+	ClientIDs []string `json:"client_ids,omitempty"`
+	// SeenAddrs are other addresses the device asked from with its
+	// encrypted-DNS ID, recently.
+	SeenAddrs []string  `json:"seen_addrs,omitempty"`
 	Group     string    `json:"group,omitempty"`
 	Queries   int64     `json:"queries"`
 	Blocked   int64     `json:"blocked"`
@@ -67,18 +71,32 @@ type deviceView struct {
 func (a *API) listDevices(w http.ResponseWriter, r *http.Request, p *Principal) {
 	st := a.Store.State()
 	byAddr := map[string]*deviceView{}
+	byID := map[string]*deviceView{}
 	out := []*deviceView{}
 	for _, d := range st.Devices {
-		v := &deviceView{ID: d.ID, Name: d.Name, Addrs: slices.Clone(d.Addrs), Group: d.Group}
+		v := &deviceView{ID: d.ID, Name: d.Name, Addrs: slices.Clone(d.Addrs), ClientIDs: slices.Clone(d.ClientIDs), Group: d.Group}
+		if v.Addrs == nil {
+			v.Addrs = []string{}
+		}
 		out = append(out, v)
 		for _, ad := range d.Addrs {
 			byAddr[ad] = v
+		}
+		for _, id := range d.ClientIDs {
+			byID[id] = v
 		}
 	}
 	if a.QueryLog != nil {
 		for _, c := range a.QueryLog.Clients() {
 			key := c.Addr.String()
 			v, ok := byAddr[key]
+			if !ok && c.ClientID != "" {
+				// An address a device with an encrypted-DNS ID asked
+				// from: count it with the device, and list the address.
+				if v, ok = byID[c.ClientID]; ok {
+					v.SeenAddrs = append(v.SeenAddrs, key)
+				}
+			}
 			if !ok {
 				v = &deviceView{Addrs: []string{key}}
 				byAddr[key] = v
@@ -99,6 +117,9 @@ func (a *API) listDevices(w http.ResponseWriter, r *http.Request, p *Principal) 
 	defer cancel()
 	var wg sync.WaitGroup
 	for _, v := range out {
+		if len(v.Addrs) == 0 {
+			continue
+		}
 		if ip, err := netip.ParseAddr(v.Addrs[0]); err == nil {
 			wg.Add(1)
 			go func() {
@@ -119,9 +140,10 @@ func (a *API) listDevices(w http.ResponseWriter, r *http.Request, p *Principal) 
 
 func (a *API) saveDevice(w http.ResponseWriter, r *http.Request, p *Principal) {
 	var req struct {
-		Name  string
-		Addrs []string
-		Group *string // nil keeps the current group
+		Name      string
+		Addrs     []string
+		ClientIDs *[]string `json:"client_ids"` // nil keeps the current ones
+		Group     *string   // nil keeps the current group
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -129,18 +151,22 @@ func (a *API) saveDevice(w http.ResponseWriter, r *http.Request, p *Principal) {
 	id := r.PathValue("id")
 	status := http.StatusOK
 	group := ""
+	var ids []string
 	if id == "" {
 		id, status = auth.RandomID(9), http.StatusCreated
 	} else if old, ok := a.Store.State().Devices[id]; !ok {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	} else {
-		group = old.Group
+		group, ids = old.Group, slices.Clone(old.ClientIDs)
 	}
 	if req.Group != nil {
 		group = *req.Group
 	}
-	if _, ok := a.apply(w, store.NewCommand(store.OpDeviceSave, p.Actor(), store.Device{ID: id, Name: req.Name, Addrs: req.Addrs, Group: group})); !ok {
+	if req.ClientIDs != nil {
+		ids = *req.ClientIDs
+	}
+	if _, ok := a.apply(w, store.NewCommand(store.OpDeviceSave, p.Actor(), store.Device{ID: id, Name: req.Name, Addrs: req.Addrs, ClientIDs: ids, Group: group})); !ok {
 		return
 	}
 	writeJSON(w, status, a.Store.State().Devices[id])
@@ -171,6 +197,10 @@ func (a *API) queries(w http.ResponseWriter, r *http.Request, p *Principal) {
 					f.Clients = append(f.Clients, ip)
 				}
 			}
+			f.ClientIDs = d.ClientIDs
+			if len(f.Clients) == 0 && len(f.ClientIDs) == 0 {
+				f.ClientIDs = []string{"\x00none"} // matches nothing
+			}
 		} else if ip, err := netip.ParseAddr(c); err == nil {
 			f.Clients = []netip.Addr{ip.Unmap()}
 		} else {
@@ -188,6 +218,15 @@ func (a *API) queries(w http.ResponseWriter, r *http.Request, p *Principal) {
 				names[k] = d.Name
 			} else {
 				names[k] = ""
+			}
+		}
+		// A device's encrypted-DNS ID names it under "#id".
+		if e.ClientID != "" {
+			if _, ok := names["#"+e.ClientID]; !ok {
+				names["#"+e.ClientID] = ""
+				if d := st.DeviceByClientID(e.ClientID); d != nil {
+					names["#"+e.ClientID] = d.Name
+				}
 			}
 		}
 	}
