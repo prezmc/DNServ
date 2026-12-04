@@ -4019,7 +4019,7 @@ async function settings(main, key) {
     showPlain();
     const custom = h('div', { hidden: prov !== 'custom' },
       h('label', { for: 'servers' }, 'Your servers, one per line'), servers,
-      h('p', { class: 'muted small' }, 'https://\u2026/dns-query for DNS over HTTPS (encrypted), tls://name for DNS over TLS (encrypted), or udp://192.168.1.2 for plain DNS to a resolver on your network.'), plainNote);
+      h('p', { class: 'muted small' }, 'https://\u2026/dns-query for DNS over HTTPS (encrypted), tls://name for DNS over TLS (encrypted), quic://name for DNS over QUIC (encrypted), or udp://192.168.1.2 for plain DNS to a resolver on your network.'), plainNote);
     const picker = h('select', { id: 'provider', name: 'provider', onchange: (ev) => {
       custom.hidden = ev.target.value !== 'custom';
       if (PROVIDERS[ev.target.value]) servers.value = PROVIDERS[ev.target.value].servers.join('\n');
@@ -5087,9 +5087,55 @@ async function localNames(main) {
         setTimeout(route, 900);
         return 'Saved. Changes apply right away.';
       })));
+  main.append(forwardCard(s.effective.DNS.ForwardZones || []));
   const card = hashParams().get('card');
   const el = card && document.getElementById('card-' + card);
   if (el) { el.scrollIntoView({ block: 'start' }); el.classList.add('flash'); }
+}
+
+// forwardCard lists domains sent to their own DNS servers (a work
+// network, a lab), with add, edit and remove.
+function forwardCard(zones) {
+  const shown = (u) => u.replace(/^udp:\/\//, '').replace(/:53$/, '').replace(/^\[(.*)\]$/, '$1');
+  const fields = (z) => [
+    h('label', { for: 'fzd' }, 'Domain'),
+    h('input', { id: 'fzd', name: 'domain', type: 'text', value: z.domain || '', placeholder: 'corp.example', required: true, spellcheck: 'false', autocapitalize: 'off', autofocus: true }),
+    h('p', { class: 'muted small' }, 'The domain and every name below it. For reverse lookups of a network, use its reverse domain, like 10.in-addr.arpa.'),
+    h('label', { for: 'fzs' }, 'DNS servers'),
+    h('input', { id: 'fzs', name: 'servers', type: 'text', value: (z.servers || []).map(shown).join(', '), placeholder: '10.0.0.53, 10.0.0.54', required: true, spellcheck: 'false', autocapitalize: 'off' }),
+    h('p', { class: 'muted small' }, 'Tried in order. An address, or an encrypted server like tls://dns.corp.example.'),
+    h('label', { for: 'fzn' }, 'Note (optional)'),
+    h('input', { id: 'fzn', name: 'note', type: 'text', value: z.note || '', maxlength: 200 }),
+  ];
+  const read = (f) => ({ domain: val(f, 'domain').trim(), servers: val(f, 'servers').split(/[\s,]+/).filter(Boolean), note: val(f, 'note').trim() || undefined });
+  const save = async (next, note) => { await api('PATCH', '/settings', { forward_zones: next }); toast(note); route(); };
+  const edit = (i) => {
+    const d = dialog('Edit ' + zones[i].domain, form({}, [fields(zones[i]),
+      h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'))],
+    async (f) => { const next = zones.slice(); next[i] = read(f); await api('PATCH', '/settings', { forward_zones: next }); d.close(); toast('Saved ' + next[i].domain); route(); }));
+  };
+  const remove = async (i) => {
+    if (!(await ask('Stop sending ' + zones[i].domain + ' to its own servers?', 'Remove'))) return;
+    const next = zones.slice(); next.splice(i, 1);
+    try { await save(next, 'Removed ' + zones[i].domain); } catch (e) { toast(e.message, 'err'); }
+  };
+  const list = zones.length ? h('div', { class: 'scroll' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, 'Domain'), h('th', {}, 'Sent to'), h('th', {}, 'Note'), h('th', {}))),
+    h('tbody', {}, zones.map((z, i) => h('tr', {},
+      h('td', {}, h('b', {}, z.domain)),
+      h('td', {}, (z.servers || []).map((u, j) => [j ? ', ' : '', h('code', {}, shown(u))])),
+      h('td', { class: 'small muted' }, z.note || ''),
+      h('td', {}, h('div', { class: 'row' },
+        h('button', { class: 'link', onclick: () => edit(i) }, 'Edit'),
+        h('button', { class: 'link danger', onclick: () => remove(i) }, 'Remove'))))))))
+    : null;
+  return h('div', { class: 'card', id: 'card-forward' }, h('h2', {}, 'Domains with their own DNS servers'),
+    h('p', { class: 'muted' }, 'Send a domain to the DNS servers that know it, such as a work network over VPN (corp.example → 10.0.0.53) or a lab. Lookups for it skip your usual upstream and the router, and are still filtered and cached.'),
+    list,
+    form({}, [fields({}), h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Add domain'))], async (f) => {
+      const z = read(f);
+      await save(zones.concat([z]), z.domain + ' now goes to ' + z.servers.join(', '));
+    }));
 }
 
 // ---------- backups & history ----------

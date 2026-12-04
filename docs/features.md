@@ -14,8 +14,11 @@ Everything DNServ does today, in more detail than the README.
   minimisation, randomized query case (0x20), aggressive NSEC, DNS rebinding
   protection, no EDNS Client Subnet. Unbound runs as a supervised child
   process on loopback and is restarted if it exits.
-- **Encrypted DNS for your devices.** DNS over TLS on port 853 and DNS over
-  HTTPS on 443 (`/dns-query`), alongside plain DNS on 53. Uses your
+- **Encrypted DNS for your devices.** DNS over TLS on port 853 (TCP), DNS
+  over QUIC on port 853 (UDP, RFC 9250) and DNS over HTTPS on 443
+  (`/dns-query`), alongside plain DNS on 53. DNS over QUIC keeps one
+  connection per device and sends each lookup on its own stream, so a
+  lost packet holds up only that lookup. Uses your
   certificate, or a self-signed one generated on first start (fine for
   testing; Android Private DNS and most browsers need a trusted
   certificate).
@@ -25,8 +28,10 @@ Everything DNServ does today, in more detail than the README.
   upstream's encrypted servers. With `block_bypass` on, also blocks
   well-known public DoH resolvers and iCloud Private Relay.
 - **Encrypted upstreams by default.** DNS over HTTPS to Cloudflare
-  (`1.1.1.1`), with DNS over TLS as a fallback. Plain UDP/TCP upstreams are
-  also supported. With several servers, choose how they are used under
+  (`1.1.1.1`), with DNS over TLS as a fallback. DNS over QUIC upstreams
+  (`quic://dns.adguard-dns.com`) and plain UDP/TCP upstreams are also
+  supported; a QUIC upstream keeps its connection open, so after the
+  first lookup there's no handshake at all. With several servers, choose how they are used under
   Network → Upstream & cache: fastest first (the default; the others are timed in
   the background now and then so a server that was slow once can win
   again), in order, round robin, or all at once with the first answer
@@ -314,6 +319,18 @@ Everything DNServ does today, in more detail than the README.
   reverse lookups of their addresses return the name. They're kept with the
   settings, so they're in settings history and backups. In a config file
   they're `dns.records: [{name, value, note}]`.
+- **Domains with their own DNS servers.** Under **Local names → Domains
+  with their own DNS servers**, send a domain and everything below it to
+  the servers that know it: a work network over VPN
+  (`corp.example → 10.0.0.53`), a lab, or the reverse lookups of a
+  network (`10.in-addr.arpa`). Servers are tried in order and can be
+  plain addresses or encrypted (`tls://`, `https://`). Lookups for the
+  domain skip the usual upstream and the router, even for names such as
+  `.corp` or private reverse lookups that would otherwise stay local, and
+  they're still filtered and cached. Checking a name costs a few map
+  lookups, and nothing when no domains are set. Shared by every server, in
+  settings history and backups; in a config file it's
+  `dns.forward_zones: [{domain, servers, note}]`.
 - **Groups with their own lists and schedules.** Put devices in a group
   (say, Kids) to give them their own blocklists and categories (including
   lists switched off for everyone else), extra rules, blocked services and

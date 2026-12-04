@@ -268,6 +268,22 @@ step('queries can be sent to a syslog server', async () => {
   }
 });
 
+step('a domain sent to its own DNS servers answers from them', async () => {
+  // .corp normally stays on the network (not found without a router).
+  assert.equal((await lookup(node.dnsPort, 'wiki.corp')).a.length, 0);
+  await go('names');
+  const card = page.locator('#card-forward');
+  await card.locator('#fzd').fill('corp');
+  await card.locator('#fzs').fill('127.0.0.1:' + node.upstream.port);
+  await card.getByRole('button', { name: 'Add domain' }).click();
+  await toastSays('corp now goes to');
+  await page.locator('#card-forward').getByRole('cell', { name: 'corp', exact: true }).waitFor();
+  await until('the forwarded name', async () => (await lookup(node.dnsPort, 'wiki.corp')).a.length > 0);
+  assert.ok(node.upstream.seen.includes('wiki.corp'), 'the forwarded server was asked');
+  const s = await api('GET', '/settings');
+  assert.deepEqual(s.effective.DNS.ForwardZones[0].servers, ['udp://127.0.0.1:' + node.upstream.port]);
+});
+
 step('pause filtering lets blocked names through, and resume undoes it', async () => {
   await go('');
   await page.getByRole('button', { name: 'Pause filtering' }).click();

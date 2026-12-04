@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/quic-go/quic-go"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/prezmc/dnserv/internal/cache"
@@ -60,6 +61,8 @@ type Server struct {
 	local atomic.Pointer[localFwd]
 	// records are the owner's local DNS records.
 	records atomic.Pointer[Records]
+	// zones are domains forwarded to their own servers (nil: none).
+	zones atomic.Pointer[Zones]
 	// live holds what settings can change while running.
 	live    atomic.Pointer[live]
 	limiter *rateLimiter
@@ -83,6 +86,7 @@ type Server struct {
 	mu       sync.Mutex
 	servers  []*dns.Server
 	https    []*http.Server
+	quic     []*quic.Listener
 	dohAddrs []string
 	web      atomic.Pointer[http.Handler] // the dashboard, for the DoH listener
 	// refreshCtx bounds background prefetch/revalidation work.
@@ -223,6 +227,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 	}
 	s.https = nil
+	for _, ln := range s.quic {
+		if err := ln.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	s.quic = nil
 	return errors.Join(errs...)
 }
 
@@ -311,8 +321,12 @@ func (s *Server) resolve(req *dns.Msg, client netip.Addr) (*dns.Msg, Outcome, fi
 	if m, ok := s.recordAnswer(req, name, client); ok {
 		return m, OutLocal, filter.Match{}, ""
 	}
-	if m, ok := s.localAnswer(req, name); ok {
-		return m, OutLocal, filter.Match{}, ""
+	// A forwarded domain goes to its own servers, even a local-only one
+	// (corp, a private reverse zone) that would otherwise go to the router.
+	if s.zones.Load().For(name) == nil {
+		if m, ok := s.localAnswer(req, name); ok {
+			return m, OutLocal, filter.Match{}, ""
+		}
 	}
 
 	// Paused: answer as if there were no filtering, except that group
@@ -473,10 +487,11 @@ func (s *Server) exchange(ctx context.Context, key string, req *dns.Msg) (*dns.M
 	var resp *dns.Msg
 	var from string
 	var err error
-	if r, ok := s.live.Load().resolver.(sourced); ok {
+	res := s.resolverFor(filter.Normalize(req.Question[0].Name))
+	if r, ok := res.(sourced); ok {
 		resp, from, err = r.ExchangeFrom(ctx, up)
 	} else {
-		resp, err = s.live.Load().resolver.Exchange(ctx, up)
+		resp, err = res.Exchange(ctx, up)
 	}
 	if err != nil {
 		s.Metrics.upstreamErrors.Add(1)

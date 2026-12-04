@@ -258,6 +258,9 @@ func run() error {
 		log.Error("local dns", "err", err)
 	}
 	srv.SetRecords(server.NewRecords(cfg.DNS.Records))
+	if err := setForwardZones(srv, cfg, log); err != nil {
+		log.Error("forwarded domains", "err", err)
+	}
 	if err := srv.Start(); err != nil {
 		return err
 	}
@@ -278,7 +281,7 @@ func run() error {
 		Off: strings.EqualFold(os.Getenv("DNSERV_HTTPS"), "off"),
 	}
 	httpsMgr.Apply(boot.HTTPS)
-	if tc := cfg.DNS.TLS; len(tc.DoTListen)+len(tc.DoHListen) > 0 {
+	if tc := cfg.DNS.TLS; len(tc.DoTListen)+len(tc.DoQListen)+len(tc.DoHListen) > 0 {
 		cert, fp, selfSigned, err := server.LoadOrCreateCert(tc, cfg.DataDir)
 		if err != nil {
 			return err
@@ -826,6 +829,11 @@ func applySettings(ctx context.Context, cfg, next config.Config, srv *server.Ser
 		srv.SetRecords(server.NewRecords(next.DNS.Records))
 		log.Info("local records changed", "records", len(next.DNS.Records))
 	}
+	if !reflect.DeepEqual(cfg.DNS.ForwardZones, next.DNS.ForwardZones) || !slices.Equal(cfg.Upstream.Bootstrap, next.Upstream.Bootstrap) {
+		if err := setForwardZones(srv, next, log); err != nil {
+			log.Error("forwarded domains change failed", "err", err)
+		}
+	}
 	if cfg.DNS.LocalDNS != next.DNS.LocalDNS {
 		if err := setLocalDNS(srv, next, log); err != nil {
 			log.Error("local dns change failed", "err", err)
@@ -952,6 +960,31 @@ func setLocalDNS(srv *server.Server, cfg config.Config, log *slog.Logger) error 
 	}
 	srv.SetLocalDNS(g)
 	log.Info("local names go to the router", "addr", addr)
+	return nil
+}
+
+// setForwardZones sends each forwarded domain to its own servers, tried
+// in the order listed.
+func setForwardZones(srv *server.Server, cfg config.Config, log *slog.Logger) error {
+	zones, err := config.NormalizeForwardZones(cfg.DNS.ForwardZones)
+	if err != nil {
+		srv.SetForwardZones(nil)
+		return err
+	}
+	m := make(map[string]server.Resolver, len(zones))
+	for _, z := range zones {
+		g, err := upstream.NewGroup(z.Servers, cfg.Upstream.Bootstrap, cfg.Upstream.Timeout, log)
+		if err != nil {
+			log.Error("forwarded domain skipped", "domain", z.Domain, "err", err)
+			continue
+		}
+		g.SetStrategy(upstream.InOrder)
+		m[z.Domain] = g
+	}
+	srv.SetForwardZones(server.NewZones(m))
+	if len(m) > 0 {
+		log.Info("forwarded domains", "domains", len(m))
+	}
 	return nil
 }
 

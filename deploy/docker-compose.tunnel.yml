@@ -34,6 +34,7 @@ services:
       - "53:53/udp"
       - "53:53/tcp"
       - "853:853/tcp"     # DNS over TLS for your devices
+      - "853:853/udp"     # DNS over QUIC for your devices
       - "443:443/tcp"     # dashboard over HTTPS (https://<name>/) and DNS over HTTPS
       - "8080:8080/tcp"   # dashboard and setup wizard
       - "8081:8081/tcp"   # node-to-node (clustering)

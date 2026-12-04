@@ -12,10 +12,16 @@ dns:
   # Your router, for device names in the dashboard and local names such as
   # printer.lan. Empty = local names get "does not exist".
   local_dns: ""
+  # Domains sent to their own DNS servers (a work network, a lab), still
+  # filtered and cached. Servers: an address or a udp/tcp/tls/https URL.
+  forward_zones: []
+  #  - domain: corp.example
+  #    servers: ["10.0.0.53", "10.0.0.54"]
   udp_size: 1232           # EDNS buffer size (DNS Flag Day 2020)
   rate_limit: 0            # max queries/second per client IP, 0 = off
   tls:                     # encrypted DNS for your devices
     dot_listen: [":853"]   # DNS over TLS; [] disables
+    doq_listen: [":853"]   # DNS over QUIC (UDP); [] disables
     doh_listen: [":443"]   # DNS over HTTPS; [] disables
     doh_path: /dns-query
     cert_file: ""          # PEM cert + key; empty = self-signed in /data/tls
@@ -32,6 +38,7 @@ upstream:
   servers:                 # fastest healthy server first, failover on error
     - https://cloudflare-dns.com/dns-query   # DNS over HTTPS
     - tls://one.one.one.one                  # DNS over TLS
+    # - quic://dns.adguard-dns.com           # DNS over QUIC
   bootstrap: ["1.1.1.1:53", "1.0.0.1:53"]    # only to look up the names above
   timeout: 3s
   recursive:
