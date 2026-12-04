@@ -21,7 +21,7 @@ func startEncrypted(t *testing.T, up *fakeResolver) (*Server, string) {
 	s, _ := newTestServer(t, func(c *config.Config) {
 		c.DNS.TLS.DoTListen = []string{"127.0.0.1:0"}
 		c.DNS.TLS.DoHListen = []string{"127.0.0.1:0"}
-		c.DNS.TLS.DoQListen = nil
+		c.DNS.TLS.DoQListen = []string{"127.0.0.1:0"}
 		c.DataDir = dir
 	}, up)
 	cert, fp, self, err := LoadOrCreateCert(s.cfg.DNS.TLS, dir)

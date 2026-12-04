@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/quic-go/quic-go"
 
 	"github.com/prezmc/dnserv/internal/policy"
 	"github.com/prezmc/dnserv/internal/querylog"
@@ -106,5 +108,31 @@ func TestClientIDPolicy(t *testing.T) {
 	}
 	if r := ask("other.dns.example"); isBlocked(r) {
 		t.Fatalf("an unknown first label isn't an ID: %v", r)
+	}
+
+	// DNS over QUIC: the same, from the name the connection was made to.
+	qaddrs := s.QUICAddrs()
+	if len(qaddrs) == 0 {
+		t.Fatal("no DoQ listener")
+	}
+	doq := func(sni string) *dns.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		c, err := quic.DialAddr(ctx, qaddrs[0], &tls.Config{InsecureSkipVerify: true, ServerName: sni, NextProtos: []string{"doq"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.CloseWithError(0, "")
+		m, err := doqAsk(t, c, "games.example", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if r := doq("kids-ipad.dns.example"); !isBlocked(r) {
+		t.Fatalf("DoQ with the ID in the name should apply the group: %v", r)
+	}
+	if r := doq("dns.example"); isBlocked(r) {
+		t.Fatalf("DoQ without an ID: %v", r)
 	}
 }
