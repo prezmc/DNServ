@@ -467,7 +467,6 @@ func (b *builder) records(fromRules []recordCand) {
 func mapUpstream(s string) (string, string) {
 	low := strings.ToLower(s)
 	for _, p := range []struct{ prefix, why string }{
-		{"quic://", "DNS over QUIC isn't supported. Use the same provider's https:// or tls:// address."},
 		{"h3://", "DNS over HTTP/3 isn't supported. Use the https:// address instead."},
 		{"sdns://", "DNS stamps aren't supported. Use the server's https:// or tls:// address."},
 	} {
@@ -483,7 +482,7 @@ func mapUpstream(s string) (string, string) {
 			return "", "Not an address DNServ understands."
 		}
 		switch u.Scheme {
-		case "https", "tls", "udp", "tcp":
+		case "https", "tls", "quic", "udp", "tcp":
 		default:
 			return "", fmt.Sprintf("%s:// isn't supported.", u.Scheme)
 		}
@@ -547,7 +546,7 @@ func (b *builder) upstream() {
 			if slices.Contains(servers, out) {
 				continue
 			}
-			if !strings.HasPrefix(out, "https://") && !strings.HasPrefix(out, "tls://") {
+			if !strings.HasPrefix(out, "https://") && !strings.HasPrefix(out, "tls://") && !strings.HasPrefix(out, "quic://") {
 				encrypted = false
 			}
 			servers = append(servers, out)

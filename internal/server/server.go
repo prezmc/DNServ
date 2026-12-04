@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/quic-go/quic-go"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/prezmc/dnserv/internal/cache"
@@ -83,6 +84,7 @@ type Server struct {
 	mu       sync.Mutex
 	servers  []*dns.Server
 	https    []*http.Server
+	quic     []*quic.Listener
 	dohAddrs []string
 	web      atomic.Pointer[http.Handler] // the dashboard, for the DoH listener
 	// refreshCtx bounds background prefetch/revalidation work.
@@ -237,6 +239,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 	}
 	s.https = nil
+	for _, ln := range s.quic {
+		if err := ln.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	s.quic = nil
 	return errors.Join(errs...)
 }
 

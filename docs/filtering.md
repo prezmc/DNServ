@@ -122,7 +122,7 @@ the household setting is.
 Blocking resolver names only goes so far, because a device can still use a
 resolver by IP. On your router or firewall:
 
-1. Block outbound TCP and UDP port 853 (DNS over TLS) from every device
+1. Block outbound TCP and UDP port 853 (DNS over TLS and DNS over QUIC) from every device
    except the DNServ hosts.
 2. Redirect (DNAT) outbound port 53 from devices to DNServ, so hard-coded
    `8.8.8.8` still reaches it.

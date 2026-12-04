@@ -21,7 +21,7 @@ backups. Works on Intel/AMD (amd64) and ARM (arm64, e.g. Raspberry Pi 4/5).
 
 ```bash
 docker run -d --name dnserv --restart unless-stopped \
-  -p 53:53/udp -p 53:53/tcp -p 853:853 -p 443:443 -p 8080:8080 -p 8081:8081 \
+  -p 53:53/udp -p 53:53/tcp -p 853:853/tcp -p 853:853/udp -p 443:443 -p 8080:8080 -p 8081:8081 \
   -e TZ=Europe/London -v dnserv-data:/data prezmcmahon/dnserv:stable
 docker logs dnserv | grep setup_code
 ```
@@ -51,6 +51,7 @@ devices always ask for DNS on port 53.
 | 8080 | TCP | Yes | Dashboard and setup wizard |
 | 443 | TCP | Optional | Dashboard over HTTPS and DNS over HTTPS. Pick another host port (e.g. 8443) if the box's own web page uses 443 |
 | 853 | TCP | Optional | DNS over TLS for phones and laptops (Android "Private DNS") |
+| 853 | UDP | Optional | DNS over QUIC for apps that support it |
 | 8081 | TCP | Only with 2+ servers | How DNServ servers talk to each other |
 
 ### 3. Volume (keeps your settings)

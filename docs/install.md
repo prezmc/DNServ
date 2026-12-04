@@ -79,7 +79,8 @@ After changing `.env`, run `docker compose up -d`.
 | Port | What for |
 |---|---|
 | 53 (UDP and TCP) | DNS for your devices |
-| 853 | DNS over TLS (Android Private DNS and similar) |
+| 853 (TCP) | DNS over TLS (Android Private DNS and similar) |
+| 853 (UDP) | DNS over QUIC (AdGuard apps, some Android and Windows setups) |
 | 443 | The dashboard over HTTPS at `https://<name>/`, and DNS over HTTPS |
 | 8080 | The dashboard and setup wizard (HTTP, and HTTPS once it's on) |
 | 8081 | Other DNServ servers in the same cluster |
@@ -93,7 +94,7 @@ If you'd rather use `docker run`, this is the same as the compose file:
 
 ```bash
 docker run -d --name dnserv --restart unless-stopped \
-  -p 53:53/udp -p 53:53/tcp -p 853:853 -p 443:443 -p 8080:8080 -p 8081:8081 \
+  -p 53:53/udp -p 53:53/tcp -p 853:853/tcp -p 853:853/udp -p 443:443 -p 8080:8080 -p 8081:8081 \
   -e TZ=Europe/London -v dnserv-data:/data ghcr.io/prezmc/dnserv:stable
 ```
 

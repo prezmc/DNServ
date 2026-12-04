@@ -1,5 +1,6 @@
 // Package upstream sends queries the node can't answer itself to upstream
-// resolvers over DNS over HTTPS, DNS over TLS, or plain UDP/TCP.
+// resolvers over DNS over HTTPS, DNS over TLS, DNS over QUIC, or plain
+// UDP/TCP.
 package upstream
 
 import (
@@ -33,6 +34,8 @@ func New(raw string, boot *Bootstrap, timeout time.Duration) (Exchanger, error) 
 		return newDoH(u, boot, timeout), nil
 	case "tls":
 		return newDoT(u, boot, timeout), nil
+	case "quic":
+		return newDoQ(u, boot, timeout), nil
 	case "udp", "tcp":
 		return newPlain(u, timeout), nil
 	}
