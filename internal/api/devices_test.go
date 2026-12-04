@@ -197,6 +197,17 @@ func TestLocalRecordsSetting(t *testing.T) {
 	}
 }
 
+func TestForwardZonesSetting(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin()
+	admin.want(400, "PATCH", "/api/v1/settings", map[string]any{"forward_zones": []map[string]any{{"domain": "corp.example"}}}, nil)
+	admin.want(200, "PATCH", "/api/v1/settings", map[string]any{"forward_zones": []map[string]any{{"domain": "Corp.Example.", "servers": []string{"10.0.0.53"}}}}, nil)
+	z := e.api.Store.State().Settings.ForwardZones
+	if z == nil || len(*z) != 1 || (*z)[0].Domain != "corp.example" || (*z)[0].Servers[0] != "udp://10.0.0.53:53" {
+		t.Fatalf("forward zones: %+v", z)
+	}
+}
+
 func TestGroupListsAndTargetedRules(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.setupAdmin()

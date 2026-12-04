@@ -300,6 +300,18 @@ Everything DNServ does today, in more detail than the README.
   reverse lookups of their addresses return the name. They're kept with the
   settings, so they're in settings history and backups. In a config file
   they're `dns.records: [{name, value, note}]`.
+- **Domains with their own DNS servers.** Under **Local names → Domains
+  with their own DNS servers**, send a domain and everything below it to
+  the servers that know it: a work network over VPN
+  (`corp.example → 10.0.0.53`), a lab, or the reverse lookups of a
+  network (`10.in-addr.arpa`). Servers are tried in order and can be
+  plain addresses or encrypted (`tls://`, `https://`). Lookups for the
+  domain skip the usual upstream and the router, even for names such as
+  `.corp` or private reverse lookups that would otherwise stay local, and
+  they're still filtered and cached. Checking a name costs a few map
+  lookups, and nothing when no domains are set. Shared by every server, in
+  settings history and backups; in a config file it's
+  `dns.forward_zones: [{domain, servers, note}]`.
 - **Groups with their own lists and schedules.** Put devices in a group
   (say, Kids) to give them their own blocklists and categories (including
   lists switched off for everyone else), extra rules, blocked services and
