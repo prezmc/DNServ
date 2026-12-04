@@ -120,6 +120,16 @@ func (a *API) parseQuery(w http.ResponseWriter, r *http.Request, p *Principal, k
 			return q, false
 		}
 		q.Clients = addrs
+		if d, ok := a.Store.State().Devices[c]; ok {
+			q.ClientIDs = slices.Clone(d.ClientIDs)
+		}
+		if len(q.Clients) == 0 && len(q.ClientIDs) == 0 {
+			q.Clients = []string{"-"} // a device with nothing to match: nothing, not everyone
+		} else if len(q.Clients) == 0 && kind != analytics.KindSearch {
+			// Totals and top lists go by address; a device known only by
+			// its ID has none of its own.
+			q.Clients = []string{"-"}
+		}
 	}
 	if n, err := strconv.Atoi(v.Get("limit")); err == nil && n > 0 {
 		q.Limit = n
@@ -657,6 +667,18 @@ func (a *API) analyticsQueries(w http.ResponseWriter, r *http.Request, p *Princi
 		addrs[i] = e.Client
 	}
 	l := a.newLabeler(r.Context(), addrs)
+	// A device's encrypted-DNS ID names it under "#id".
+	for _, e := range res.Entries {
+		if e.ClientID == "" {
+			continue
+		}
+		if _, ok := l.names["#"+e.ClientID]; !ok {
+			l.names["#"+e.ClientID] = ""
+			if d := l.st.DeviceByClientID(e.ClientID); d != nil {
+				l.names["#"+e.ClientID] = d.Name
+			}
+		}
+	}
 	a.addCountries(res.Entries)
 	// Flag risky domains so the log can mark them.
 	risk := map[string]threat.Risk{}

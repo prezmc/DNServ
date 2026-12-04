@@ -15,6 +15,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { startNode, authenticator } = require('./node');
 const { lookup } = require('./dns');
+const { fakeIdP } = require('./idp');
 
 const USER = 'admin', PASS = 'correct horse battery staple';
 const SHOTS = process.env.BROWSER_SHOTS; // folder for failure screenshots
@@ -156,6 +157,17 @@ step('every page opens without errors', async () => {
   await heading('Your account').waitFor();
 });
 
+step('the DNSSEC check is offered in forward mode only', async () => {
+  await go('upstream');
+  const box = page.getByLabel('Check DNSSEC signatures here too');
+  await box.waitFor();
+  assert.equal(await box.isChecked(), false, 'off by default');
+  await page.locator('input[name=mode][value=recursive]').check();
+  await box.waitFor({ state: 'hidden' });
+  await page.locator('input[name=mode][value=forward]').check();
+  await box.waitFor();
+});
+
 step('block a domain from the dashboard, then remove the rule', async () => {
   await go('');
   const card = page.locator('.d-check');
@@ -241,6 +253,31 @@ step('local names answer on DNS', async () => {
   const r = await until('the name', async () => { const x = await lookup(node.dnsPort, 'nas.home'); return x.a.length && x; });
   assert.deepEqual(r.a, ['192.168.50.20']);
   assert.ok(!node.upstream.seen.includes('nas.home'), 'local names never go upstream');
+});
+
+step('queries can be sent to a syslog server', async () => {
+  const dgram = require('node:dgram');
+  const sock = dgram.createSocket('udp4');
+  const got = [];
+  sock.on('message', m => got.push(m.toString()));
+  await new Promise(r => sock.bind(0, '127.0.0.1', r));
+  try {
+    await go('general');
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Send queries to your log system' }) });
+    await card.locator('#xsys').fill('127.0.0.1:' + sock.address().port);
+    await card.getByRole('button', { name: 'Send a test' }).click();
+    await card.getByText('Sent. Look for test.dnserv.invalid').waitFor();
+    await card.getByRole('button', { name: 'Save', exact: true }).click();
+    await toastSays('Saved');
+    await lookup(node.dnsPort, 'exported.example');
+    await until('the exported query', async () => got.some(l => l.includes('"name":"exported.example"')));
+    assert.ok(got.some(l => l.includes('test.dnserv.invalid')), 'the test message arrived');
+    await go('general');
+    await page.locator('.card', { has: page.getByRole('heading', { name: 'Send queries to your log system' }) }).getByRole('button', { name: 'Turn off' }).click();
+    await toastSays('Query export turned off');
+  } finally {
+    sock.close();
+  }
 });
 
 step('a domain sent to its own DNS servers answers from them', async () => {
@@ -665,6 +702,57 @@ step('block page: blocked sites point at a page that says why', async () => {
   await until('0.0.0.0 again', async () => (await lookup(node.dnsPort, 'y.page.blockme.test')).a[0] === '0.0.0.0');
   await until('the page server to stop', async () => { try { await get('x.page.blockme.test'); return false; } catch (_) { return true; } });
   await api('PATCH', '/settings', { rules: s0.effective.Filtering.Rules || [] });
+});
+
+step('single sign-on: set up, then a new person signs in with the provider', async () => {
+  const idp = await fakeIdP();
+  try {
+    await go('users');
+    const card = page.locator('#card-sso');
+    await card.getByText('/api/v1/auth/sso/callback').waitFor();
+    await card.getByLabel('Button name').fill('Test ID');
+    await card.getByLabel('Issuer address').fill(idp.url);
+    await card.getByLabel('Client ID').fill('dnserv');
+    await card.getByLabel('Client secret').fill('s3cret');
+    await card.getByRole('button', { name: 'Test' }).click();
+    await card.getByText('Found the provider').waitFor();
+    await card.getByLabel(/already requires two-factor/).check();
+    await card.getByLabel(/Add new people as viewers/).check();
+    await card.getByLabel('Only from these email domains').fill('example.com');
+    await card.getByRole('button', { name: 'Turn on' }).click();
+    await toastSays('Single sign-on saved.');
+    const saved = await api('GET', '/sso');
+    assert.equal(saved.has_secret, true);
+    assert.equal(saved.client_secret, undefined);
+
+    // Someone new, in a browser of their own.
+    const vc = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const vp = await vc.newPage();
+    vp.setDefaultTimeout(10000);
+    vp.on('pageerror', e => problems.push('sso page error: ' + e.message));
+    try {
+      idp.as({ sub: 'u-9', email: 'nobody@elsewhere.test', email_verified: true });
+      await vp.goto(node.url);
+      await vp.getByRole('button', { name: 'Sign in with Test ID' }).click();
+      await vp.getByText(/isn.t allowed to sign in here/).waitFor();
+      idp.as({ sub: 'u-1', email: 'sam@example.com', email_verified: true });
+      await vp.getByRole('button', { name: 'Sign in with Test ID' }).click();
+      await vp.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
+      assert.ok(!(await vp.locator('nav').innerText()).includes('Users'), 'new SSO users are viewers');
+    } finally {
+      await vc.close();
+    }
+    await go('users');
+    const row = page.locator('tr', { hasText: 'sam@example.com' });
+    await row.getByText('SSO', { exact: true }).waitFor();
+    await page.locator('#card-sso').getByText(/1 linked/).waitFor();
+    // Turn it off again; the sign-in page loses the button.
+    await page.locator('#card-sso').getByRole('button', { name: 'Turn off' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click();
+    await toastSays('Single sign-on is off.');
+  } finally {
+    await idp.close();
+  }
 });
 
 step('pages fit a phone screen', async () => {

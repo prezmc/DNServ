@@ -87,6 +87,48 @@ could ask for them. To replace one:
    manager. Search for the domain name.
 3. Add a new passkey on each server.
 
+## Single sign-on (Google, Microsoft, Authentik and others)
+
+People can sign in with an OpenID Connect provider: Google, Microsoft
+Entra ID, Authentik, Keycloak, Okta, Zitadel, Pocket ID and the like.
+Set it up under **Users > Single sign-on** (admins only):
+
+1. Register DNServ with the provider as a web application. Use the
+   redirect address the card shows, which is your dashboard's address
+   followed by `/api/v1/auth/sso/callback`. Open the dashboard at the
+   address people will use (its name, over HTTPS) before you copy it.
+2. Enter the provider's **issuer address**, the **client ID** and the
+   **client secret** it gives you, and press **Test**.
+   - Google: `https://accounts.google.com`.
+   - Microsoft: `https://login.microsoftonline.com/<tenant id>/v2.0`. Use
+     your own tenant ID, not `common`, so only your organization's
+     accounts are accepted.
+   - Authentik: `https://<host>/application/o/<app slug>/`.
+3. Press **Turn on**. The sign-in page gets a **Sign in with …** button.
+   Passwords keep working, so you can't lock yourself out.
+
+**Who can sign in.** A provider account signs in as the DNServ user whose
+username is its email address, if the provider says that address is
+verified, or its username at the provider (Microsoft's
+`preferred_username`). After the first sign-in the two stay linked by the
+provider's own account ID, so a later change of email doesn't matter, and
+another account claiming the same name can't take over. The Users page
+marks linked users **SSO**. **Unlink SSO** removes the link.
+
+To let people in without adding them first, turn on **Add new people as
+viewers** and list the email domains they may come from. New accounts are
+viewers. An admin can change their role afterwards.
+
+**Two-factor.** By default DNServ still asks for its own code (or a
+passkey) after the provider, and people without one set it up then. If the
+provider already requires two-factor sign-in, tick **The provider already
+requires two-factor sign-in** to skip DNServ's step for these sign-ins.
+Turning that off later ends every session that skipped it.
+
+Sign-in uses the authorization code flow with PKCE and a nonce. The client
+secret is kept with the user accounts, never shown again, and left out of
+the audit log.
+
 ## On your phone or tablet's home screen
 
 The dashboard installs as a web app, so it opens full screen from its own

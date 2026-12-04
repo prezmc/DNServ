@@ -92,6 +92,8 @@ type API struct {
 	// VirusTotal looks up domains on request with the owner's key (nil:
 	// unavailable).
 	VirusTotal *virustotal.Client
+	// Export, when set, is this node's query exporter (syslog, HTTP).
+	Export Exporter
 	// Backups makes and stores this node's backups (nil: downloads and
 	// stored backups are unavailable, as in tests).
 	Backups *backup.Manager
@@ -122,6 +124,10 @@ type API struct {
 	// busy script doesn't turn every request into a cluster write.
 	tokenMu    sync.Mutex
 	tokenMarks map[string]tokenMark
+
+	// sso caches the single sign-on provider's discovery document and
+	// keys (sso.go).
+	sso ssoCache
 
 	now       func() time.Time
 	setupOnce sync.Mutex
@@ -182,6 +188,7 @@ func (a *API) Handler() http.Handler {
 	m.HandleFunc("POST /api/v1/auth/authenticator/begin", a.authed("", a.replaceTOTPBegin))
 	m.HandleFunc("POST /api/v1/auth/authenticator/confirm", a.authed("", a.replaceTOTPConfirm))
 	a.passkeyRoutes(m)
+	a.ssoRoutes(m)
 
 	// Users (admin).
 	m.HandleFunc("GET /api/v1/users", a.authed(store.PermUsers, a.listUsers))
@@ -233,6 +240,7 @@ func (a *API) Handler() http.Handler {
 	a.clusterRoutes(m)
 	a.backupRoutes(m)
 	a.analyticsRoutes(m)
+	a.exportRoutes(m)
 	a.importRoutes(m)
 
 	// Status and audit.
@@ -333,7 +341,7 @@ func (a *API) session(r *http.Request, st *store.State) (*auth.Session, *store.U
 	u, ok := st.Users[s.UserID]
 	if !ok || u.Disabled || s.Created.Before(u.PasswordChangedAt.Add(-time.Second)) ||
 		s.Created.Before(u.SignedOutAt.Add(-time.Second)) || s.Created.Before(u.MFAResetAt.Add(-time.Second)) ||
-		(s.Stage == auth.StageFull && !u.MFAEnrolled()) {
+		(s.Stage == auth.StageFull && !u.MFAEnrolled() && !ssoTrusted(st, s)) {
 		a.Sessions.Delete(c.Value)
 		return nil, nil
 	}

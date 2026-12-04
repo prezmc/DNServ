@@ -46,6 +46,9 @@ type Query struct {
 	By string `json:"by,omitempty"`
 	// Clients limits to these client addresses.
 	Clients []string `json:"clients,omitempty"`
+	// ClientIDs, in search, also match queries sent with these
+	// encrypted-DNS IDs (from any address).
+	ClientIDs []string `json:"client_ids,omitempty"`
 	// Name is the domain (domain) or search words (search).
 	Name string `json:"name,omitempty"`
 	// Result limits search to a result, or "allowed".
@@ -127,19 +130,21 @@ type Row struct {
 
 // Entry is one query from search.
 type Entry struct {
-	T       int64   `json:"t"` // unix microseconds
-	Time    string  `json:"time"`
-	Node    string  `json:"node"`
-	Client  string  `json:"client"`
-	Name    string  `json:"name"`
-	Type    string  `json:"type"`
-	Result  string  `json:"result"`
-	Rcode   string  `json:"rcode"`
-	Answers int     `json:"answers"`
-	Ms      float64 `json:"ms"`
-	Allowed bool    `json:"allowed,omitempty"`
-	Rule    string  `json:"rule,omitempty"`
-	List    string  `json:"list,omitempty"`
+	T      int64  `json:"t"` // unix microseconds
+	Time   string `json:"time"`
+	Node   string `json:"node"`
+	Client string `json:"client"`
+	// ClientID is the device's encrypted-DNS ID, when it sent one.
+	ClientID string  `json:"client_id,omitempty"`
+	Name     string  `json:"name"`
+	Type     string  `json:"type"`
+	Result   string  `json:"result"`
+	Rcode    string  `json:"rcode"`
+	Answers  int     `json:"answers"`
+	Ms       float64 `json:"ms"`
+	Allowed  bool    `json:"allowed,omitempty"`
+	Rule     string  `json:"rule,omitempty"`
+	List     string  `json:"list,omitempty"`
 	// IPs and CNAMEs are what the answer held.
 	IPs    []string `json:"ips,omitempty"`
 	CNAMEs []string `json:"cnames,omitempty"`
@@ -462,11 +467,21 @@ func (s *Store) search(ctx context.Context, q *Query, res *Result) error {
 	}
 	conds := []string{"t >= ?", "t < ?"}
 	args := []any{q.From.UnixMicro(), to}
-	if len(q.Clients) > 0 {
-		conds = append(conds, "client IN ("+placeholders(len(q.Clients))+")")
-		for _, c := range q.Clients {
-			args = append(args, c)
+	if len(q.Clients) > 0 || len(q.ClientIDs) > 0 {
+		var or []string
+		if len(q.Clients) > 0 {
+			or = append(or, "client IN ("+placeholders(len(q.Clients))+")")
+			for _, c := range q.Clients {
+				args = append(args, c)
+			}
 		}
+		if len(q.ClientIDs) > 0 {
+			or = append(or, "client_id IN ("+placeholders(len(q.ClientIDs))+")")
+			for _, c := range q.ClientIDs {
+				args = append(args, c)
+			}
+		}
+		conds = append(conds, "("+strings.Join(or, " OR ")+")")
 	}
 	if len(q.Names) > 0 {
 		conds = append(conds, "name IN ("+placeholders(len(q.Names))+")")
@@ -502,12 +517,12 @@ func (s *Store) search(ctx context.Context, q *Query, res *Result) error {
 		}
 	}
 	args = append(args, q.Limit)
-	return collect(ctx, s.db, `SELECT t, client, name, qtype, result, rcode, answers, ms, allowed, COALESCE(rule, ''), COALESCE(list, ''), COALESCE(ips, ''), COALESCE(cnames, ''), COALESCE(upstream, '') FROM queries WHERE `+
+	return collect(ctx, s.db, `SELECT t, client, name, qtype, result, rcode, answers, ms, allowed, COALESCE(rule, ''), COALESCE(list, ''), COALESCE(ips, ''), COALESCE(cnames, ''), COALESCE(upstream, ''), COALESCE(client_id, '') FROM queries WHERE `+
 		strings.Join(conds, " AND ")+` ORDER BY t DESC LIMIT ?`, args, func(r *sql.Rows) error {
 		var e Entry
 		var code, allowed int
 		var ips, cnames string
-		if err := r.Scan(&e.T, &e.Client, &e.Name, &e.Type, &code, &e.Rcode, &e.Answers, &e.Ms, &allowed, &e.Rule, &e.List, &ips, &cnames, &e.Upstream); err != nil {
+		if err := r.Scan(&e.T, &e.Client, &e.Name, &e.Type, &code, &e.Rcode, &e.Answers, &e.Ms, &allowed, &e.Rule, &e.List, &ips, &cnames, &e.Upstream, &e.ClientID); err != nil {
 			return err
 		}
 		e.IPs, e.CNAMEs = split(ips), split(cnames)

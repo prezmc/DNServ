@@ -9,6 +9,7 @@ type Settings struct {
 	UpstreamMode     *string  `json:"upstream_mode,omitempty"`
 	UpstreamServers  []string `json:"upstream_servers,omitempty"`
 	UpstreamStrategy *string  `json:"upstream_strategy,omitempty"`
+	UpstreamDNSSEC   *bool    `json:"upstream_dnssec,omitempty"`
 
 	TunnelInterface      *string  `json:"tunnel_interface,omitempty"`
 	TunnelExpectedEgress []string `json:"tunnel_expected_egress,omitempty"`
@@ -56,6 +57,9 @@ func (s Settings) Overlay(base config.Config) config.Config {
 	}
 	if s.UpstreamStrategy != nil {
 		c.Upstream.Strategy = *s.UpstreamStrategy
+	}
+	if s.UpstreamDNSSEC != nil {
+		c.Upstream.DNSSEC = *s.UpstreamDNSSEC
 	}
 	if s.TunnelInterface != nil {
 		c.Upstream.Tunnel.Interface = *s.TunnelInterface
@@ -146,6 +150,9 @@ func (s *Settings) Merge(p Settings) {
 	if p.UpstreamStrategy != nil {
 		s.UpstreamStrategy = p.UpstreamStrategy
 	}
+	if p.UpstreamDNSSEC != nil {
+		s.UpstreamDNSSEC = p.UpstreamDNSSEC
+	}
 	if p.TunnelInterface != nil {
 		s.TunnelInterface = p.TunnelInterface
 	}
@@ -225,7 +232,7 @@ func (s *Settings) Merge(p Settings) {
 
 // Touches reports which permission areas a patch changes.
 func (p Settings) Touches() (upstream, network, lists, rules bool) {
-	upstream = p.UpstreamMode != nil || p.UpstreamServers != nil || p.UpstreamStrategy != nil || p.TunnelInterface != nil ||
+	upstream = p.UpstreamMode != nil || p.UpstreamServers != nil || p.UpstreamStrategy != nil || p.UpstreamDNSSEC != nil || p.TunnelInterface != nil ||
 		p.TunnelExpectedEgress != nil || p.TunnelOnDown != nil || p.CacheSize != nil
 	network = p.AllowedNets != nil || p.LocalDNS != nil || p.TimeZone != nil || p.Records != nil || p.ForwardZones != nil
 	lists = p.Lists != nil || p.Allowlists != nil || p.BlockBypass != nil || p.BlockedServices != nil || p.SafeSearch != nil || p.FilteringEnabled != nil || p.BlockMode != nil || p.BlockPage != nil ||

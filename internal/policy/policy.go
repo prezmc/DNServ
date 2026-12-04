@@ -12,10 +12,16 @@ import (
 	"github.com/prezmc/dnserv/internal/store"
 )
 
-// Set maps client addresses to their group. A nil *Set has no groups.
+// Set maps client addresses and encrypted-DNS IDs to their group. A nil
+// *Set has no groups.
 type Set struct {
 	byAddr map[netip.Addr]*Group
 	byID   map[string]*Group
+	// byClient is by device encrypted-DNS ID; known holds every ID a
+	// device has, grouped or not, so a server name label can be told
+	// from an ID.
+	byClient map[string]*Group
+	known    map[string]bool
 }
 
 // Group is one compiled group.
@@ -53,7 +59,7 @@ func Build(st *store.State) *Set {
 // don't parse are skipped (the API refuses them, so this only matters for
 // hand-edited state).
 func BuildWith(st *store.State, rules []string) *Set {
-	s := &Set{byAddr: map[netip.Addr]*Group{}, byID: map[string]*Group{}}
+	s := &Set{byAddr: map[netip.Addr]*Group{}, byID: map[string]*Group{}, byClient: map[string]*Group{}, known: map[string]bool{}}
 	compiled := s.byID
 	for id, g0 := range st.Groups {
 		g := g0.Shared()
@@ -88,9 +94,15 @@ func BuildWith(st *store.State, rules []string) *Set {
 		compiled[id] = cg
 	}
 	for _, d := range st.Devices {
+		for _, id := range d.ClientIDs {
+			s.known[id] = true
+		}
 		g := compiled[d.Group]
 		if g == nil {
 			continue
+		}
+		for _, id := range d.ClientIDs {
+			s.byClient[id] = g
 		}
 		for _, a := range d.Addrs {
 			if ip, err := netip.ParseAddr(a); err == nil {
@@ -106,12 +118,18 @@ func BuildWith(st *store.State, rules []string) *Set {
 // group, its device or itself) a copy of its group with those rules added.
 func (s *Set) addTargeted(st *store.State, rules []string) {
 	byAddr := map[netip.Addr][]string{}
+	byClient := map[string][]string{}
 	add := func(a string, rule string) {
 		if ip, err := netip.ParseAddr(a); err == nil {
 			ip = ip.Unmap()
 			if l := byAddr[ip]; len(l) == 0 || l[len(l)-1] != rule {
 				byAddr[ip] = append(l, rule)
 			}
+		}
+	}
+	addID := func(id string, rule string) {
+		if l := byClient[id]; len(l) == 0 || l[len(l)-1] != rule {
+			byClient[id] = append(l, rule)
 		}
 	}
 	for _, line := range rules {
@@ -133,17 +151,19 @@ func (s *Set) addTargeted(st *store.State, rules []string) {
 					for _, a := range d.Addrs {
 						add(a, rest)
 					}
+					for _, id := range d.ClientIDs {
+						addID(id, rest)
+					}
 				}
 			}
 		}
 	}
-	if len(byAddr) == 0 {
+	if len(byAddr) == 0 && len(byClient) == 0 {
 		return
 	}
-	// Addresses with the same group and the same extra rules share a copy.
+	// Clients with the same group and the same extra rules share a copy.
 	shared := map[string]*Group{}
-	for ip, extra := range byAddr {
-		base := s.byAddr[ip]
+	with := func(base *Group, extra []string) *Group {
 		key := strings.Join(extra, "\n")
 		if base != nil {
 			key = base.ID + "\x00" + key
@@ -160,7 +180,13 @@ func (s *Set) addTargeted(st *store.State, rules []string) {
 			}
 			shared[key] = g
 		}
-		s.byAddr[ip] = g
+		return g
+	}
+	for ip, extra := range byAddr {
+		s.byAddr[ip] = with(s.byAddr[ip], extra)
+	}
+	for id, extra := range byClient {
+		s.byClient[id] = with(s.byClient[id], extra)
 	}
 }
 
@@ -207,6 +233,20 @@ func (s *Set) For(addr netip.Addr) *Group {
 	}
 	return s.byAddr[addr.Unmap()]
 }
+
+// ForClient returns the group of a client that may have sent an
+// encrypted-DNS ID: the ID's device wins over the address.
+func (s *Set) ForClient(addr netip.Addr, id string) *Group {
+	if id != "" && s != nil {
+		if s.known[id] {
+			return s.byClient[id]
+		}
+	}
+	return s.For(addr)
+}
+
+// KnownID reports whether id is some device's encrypted-DNS ID.
+func (s *Set) KnownID(id string) bool { return s != nil && s.known[id] }
 
 // Check applies the group's own policy to a normalized name at time now
 // (in the node's time zone). decided is true when the group settled the

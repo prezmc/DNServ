@@ -135,3 +135,32 @@ func TestTargetedRulesAndSelection(t *testing.T) {
 		t.Errorf("work selection: %+v", w.Shared)
 	}
 }
+
+func TestForClientID(t *testing.T) {
+	st := &store.State{
+		Groups: map[string]*store.Group{"kids": {ID: "kids", Name: "Kids", Rules: []string{"||games.example^"}}},
+		Devices: map[string]*store.Device{
+			"ipad":  {ID: "ipad", Name: "iPad", ClientIDs: []string{"kids-ipad"}, Group: "kids"},
+			"phone": {ID: "phone", Name: "Phone", ClientIDs: []string{"my-phone"}, Addrs: []string{"192.168.1.9"}},
+			"tv":    {ID: "tv", Name: "TV", Addrs: []string{"192.168.1.5"}, Group: "kids"},
+		},
+	}
+	s := BuildWith(st, []string{"||social.example^$client=Phone"})
+	tv := netip.MustParseAddr("192.168.1.5")
+	if g := s.ForClient(tv, "kids-ipad"); g == nil || g.ID != "kids" {
+		t.Fatal("the ID's group should apply")
+	}
+	// A known ID wins over the address's group, even with no group of its own...
+	if g := s.ForClient(tv, "my-phone"); g == nil {
+		t.Fatal("the phone's targeted rules should apply by its ID")
+	} else if m, _ := g.Check("social.example", time.Now()); !m.Blocked {
+		t.Fatal("targeted rule by ID not applied")
+	}
+	// ...and an unknown one is ignored.
+	if g := s.ForClient(tv, "nobody"); g == nil || g.ID != "kids" {
+		t.Fatal("unknown IDs fall back to the address")
+	}
+	if !s.KnownID("kids-ipad") || s.KnownID("dns1") {
+		t.Fatal("KnownID")
+	}
+}

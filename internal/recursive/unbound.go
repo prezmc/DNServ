@@ -38,6 +38,14 @@ type Options struct {
 	// OutgoingInterface optionally pins outbound queries to one local
 	// address (tunnel mode).
 	OutgoingInterface string
+	// ForwardTo, when set (host:port), makes Unbound a validating
+	// forwarder: it sends every query there instead of to the root
+	// servers, and still checks DNSSEC signatures on the answers. Used
+	// in forward mode, with the bridge to DNServ's upstream servers.
+	ForwardTo string
+	// TrustAnchors replaces the root trust anchor with these DS or
+	// DNSKEY records. Tests only.
+	TrustAnchors []string
 }
 
 // healthName is answered locally by Unbound, so readiness can be checked
@@ -104,7 +112,12 @@ server:
     minimal-responses: yes
 
     # Hardening against spoofing and cache poisoning.
+{{- if .ForwardTo}}
+    # Forwarding: upstream resolvers may not keep the 0x20 case pattern.
+    use-caps-for-id: no
+{{- else}}
     use-caps-for-id: yes
+{{- end}}
     harden-glue: yes
     harden-dnssec-stripped: yes
     harden-below-nxdomain: yes
@@ -118,6 +131,20 @@ server:
     edns-buffer-size: 1232
     deny-any: yes
 
+{{- if .ForwardTo}}
+
+    # The forwarder is DNServ's own loopback bridge.
+    do-not-query-localhost: no
+
+    # Leave home network names to the upstream servers, as plain
+    # forwarding does: reverse lookups for private addresses and
+    # home.arpa are passed on and not checked.
+    unblock-lan-zones: yes
+    insecure-lan-zones: yes
+    local-zone: "home.arpa." nodefault
+    domain-insecure: "home.arpa."
+{{- else}}
+
     # DNS rebinding protection: public names may not resolve to private
     # addresses.
     private-address: 10.0.0.0/8
@@ -129,18 +156,32 @@ server:
     private-address: fe80::/10
     private-address: ::ffff:0:0/96
     do-not-query-localhost: yes
+{{- end}}
 {{- if .OutgoingInterface}}
 
     # Tunnel mode: send queries from the tunnel's address only.
     outgoing-interface: {{.OutgoingInterface}}
 {{- end}}
 
+{{- if .TrustAnchors}}
+{{- range .TrustAnchors}}
+    trust-anchor: "{{.}}"
+{{- end}}
+{{- else}}
+
     # DNSSEC trust anchor, kept up to date by RFC 5011.
     auto-trust-anchor-file: "{{.Dir}}/root.key"
+{{- end}}
 
     # Local readiness probe.
     local-zone: "dnserv.health." static
     local-data: "ready.dnserv.health. 0 IN A 127.0.0.1"
+
+{{- if .ForwardTo}}
+forward-zone:
+    name: "."
+    forward-addr: {{.ForwardHost}}
+{{- end}}
 
 remote-control:
     control-enable: no
@@ -154,10 +195,18 @@ func Config(o Options) (string, error) {
 		Options
 		Threads, MsgMB, RRsetMB int
 		ServeExpired            int
+		ForwardHost             string
 	}{
 		Options: o, Threads: threads,
 		MsgMB: cache / 3, RRsetMB: cache - cache/3,
 		ServeExpired: int(o.ServeExpired / time.Second),
+	}
+	if o.ForwardTo != "" {
+		host, port, err := net.SplitHostPort(o.ForwardTo)
+		if err != nil {
+			return "", fmt.Errorf("forward address %q: %w", o.ForwardTo, err)
+		}
+		data.ForwardHost = host + "@" + port
 	}
 	var b strings.Builder
 	if err := confTmpl.Execute(&b, data); err != nil {
@@ -197,8 +246,10 @@ func (u *Unbound) Prepare() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("unbound not found (%s): %w", u.opt.Binary, err)
 	}
-	if err := seedTrustAnchor(filepath.Join(u.opt.Dir, "root.key")); err != nil {
-		return "", err
+	if len(u.opt.TrustAnchors) == 0 {
+		if err := seedTrustAnchor(filepath.Join(u.opt.Dir, "root.key")); err != nil {
+			return "", err
+		}
 	}
 	conf, err := Config(u.opt)
 	if err != nil {

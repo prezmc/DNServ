@@ -14,6 +14,23 @@ Everything DNServ does today, in more detail than the README.
   minimisation, randomized query case (0x20), aggressive NSEC, DNS rebinding
   protection, no EDNS Client Subnet. Unbound runs as a supervised child
   process on loopback and is restarted if it exits.
+- **DNSSEC checks in forward mode** (off by default; `upstream.dnssec`,
+  `DNSERV_UPSTREAM_DNSSEC`, or the checkbox under Network → Upstream &
+  cache). Forwarding servers like Cloudflare and Quad9 already validate
+  DNSSEC; this checks the signatures again on the DNServ node, so a forged
+  answer is refused (SERVFAIL) even if an upstream server, or something on
+  the way to it, can't be trusted. A second bundled Unbound runs as a
+  validating forwarder on loopback (`recursive.port` + 1) and sends its
+  queries through a small loopback bridge (`recursive.port` + 2) to your
+  upstream servers, so they still leave over DoH, DoT or DoQ, with the
+  same failover. Answers that check out carry the AD flag. Cost: one
+  loopback hop and Unbound's checks on lookups that miss DNServ's cache;
+  cached answers are unaffected. Reverse lookups for private addresses
+  and `home.arpa` are passed on unchecked, and domains forwarded to their
+  own servers (Local names) skip the check, so home network names keep
+  working. Other private names your upstream answers for (a router's
+  `.lan`, say) fail the check because the public DNS says they don't
+  exist: add those domains under Domains with their own DNS servers.
 - **Encrypted DNS for your devices.** DNS over TLS on port 853 (TCP), DNS
   over QUIC on port 853 (UDP, RFC 9250) and DNS over HTTPS on 443
   (`/dns-query`), alongside plain DNS on 53. DNS over QUIC keeps one
@@ -67,6 +84,20 @@ Everything DNServ does today, in more detail than the README.
   [Usage stats](usage-stats.md).
 - **Observable.** `/healthz`, `/readyz` and Prometheus `/metrics` (queries by
   outcome, latency histograms, cache and upstream stats).
+- **Send queries to your log system.** System → General → **Send queries
+  to your log system** sends a copy of every query (or only blocked ones)
+  to a syslog server (RFC 5424 over UDP or TCP, the query as JSON, blocked
+  lookups at notice) and/or a web address that takes JSON lines by POST
+  every couple of seconds (Vector, Fluent Bit, Logstash, Graylog, Splunk,
+  Loki through an agent), with an optional header and token. Each server
+  sends its own queries; each line has the time, node, client, name, type,
+  result, rcode, answer time, rule, list and upstream. **Send a test**
+  checks the settings before saving. Queries are queued and sent in the
+  background: if the receiver is slow or down they're counted and dropped,
+  never waited on, and the card shows what was sent, dropped or failed.
+  Admins only, since it sends who looked up what off the server. Shared
+  by every server; the token is never shown again and isn't in settings
+  history or backups.
 - **Accounts with mandatory two-factor sign-in.** Admins, power users (an
   admin picks what each one may change) and viewers. Every account must set
   up an authenticator app before it can do anything, and gets ten one-time
@@ -75,6 +106,12 @@ Everything DNServ does today, in more detail than the README.
   of the 6-digit code (needs the dashboard on HTTPS at a name, not an IP;
   one per server; see [Signing in](sign-in.md#passkeys)). Passwords are hashed with Argon2id; failed sign-ins are
   throttled; sessions end on password change, MFA reset or disable.
+- **Single sign-on** with Google, Microsoft Entra ID, Authentik, Keycloak,
+  Okta or any OpenID Connect provider, alongside passwords. Users are
+  matched by verified email or provider username and then linked by
+  account ID. New people from chosen email domains can be added as
+  viewers. DNServ's own second step stays on unless you trust the
+  provider's. See [Signing in](sign-in.md#single-sign-on-google-microsoft-authentik-and-others).
 - **One-click updates.** The **Updates** page says when a new version is
   out and what changed, and **Install update** updates every server one
   at a time (witness first, the leading server last), stopping if one
@@ -124,6 +161,19 @@ Everything DNServ does today, in more detail than the README.
   which rule and list. Give DNServ your router's address (`local_dns`) and
   it shows the names your router knows and answers local names such as
   `printer.lan` through it.
+- **Devices that change address.** A phone with a private Wi-Fi address,
+  a laptop whose lease changes, or a device on mobile data (with
+  `allowed_nets` letting it in) keeps its group if it has an **encrypted
+  DNS ID**: set one in the device's dialog (say `kids-ipad`) and point the
+  device at its own address, `https://<server>/dns-query/kids-ipad` (DNS
+  over HTTPS: iPhone and Mac configuration profiles, browsers, Windows),
+  or `kids-ipad.<server name>` for DNS over TLS (needs a certificate that
+  covers that name, such as a wildcard). The device's group, schedules and
+  `$client=` rules then follow the ID, whatever address it asks from; a
+  device can have only IDs and no fixed address. The Query log names the
+  device by its ID and lists its lookups from any address, the Devices
+  page counts them together.
+  AdGuard Home ClientIDs come across in the importer.
 - **Analytics and query history.** Each node keeps its own query history
   in SQLite (`/data/history.db`): every query for 30 days and hourly
   totals for 90 by default (System → General → Query history, admins only; 0
