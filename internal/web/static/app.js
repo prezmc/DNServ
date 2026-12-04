@@ -833,13 +833,24 @@ function exportCard(ex) {
     return out;
   };
   const result = h('p', { class: 'small' });
-  const f = form({}, [
+  // Say when lookups (and the token) would cross the network unencrypted.
+  const plain = h('p', { class: 'small warn-text' });
+  const plainNote = () => {
+    if (!f) return;
+    const u = val(f, 'xurl').trim(), sys = val(f, 'xsys').trim(), proto = f.elements.xproto.value;
+    const bad = [];
+    if (/^http:\/\//i.test(u)) bad.push('the web address uses http://');
+    if (sys && proto !== 'tls') bad.push('syslog over ' + proto.toUpperCase());
+    plain.textContent = bad.length ? 'Not encrypted: ' + bad.join(' and ') + '. Fine on your own network; anywhere else use https:// and TLS so nobody on the way can read who looked up what' + (val(f, 'xtok').trim() || ex.token_set ? ', or your token' : '') + '.' : '';
+  };
+  let f;
+  f = form({}, [
     h('p', { class: 'muted' }, 'Send a copy of every query, as it’s answered, to your own log system: a syslog server, or a web address that takes JSON lines (Vector, Fluent Bit, Logstash, Graylog, Splunk, Loki through an agent). Each server sends its own queries. This sends who looked up what off this server, so only admins can set it.'),
     h('label', { for: 'xsys' }, 'Syslog server'),
     h('div', { class: 'row' },
       h('input', { id: 'xsys', name: 'xsys', type: 'text', value: ex.syslog || '', placeholder: '192.168.1.30:514', spellcheck: 'false', autocapitalize: 'off' }),
-      h('select', { name: 'xproto', 'aria-label': 'Syslog protocol' }, ['udp', 'tcp'].map(p => h('option', { value: p, selected: ex.syslog_proto === p }, p.toUpperCase())))),
-    h('p', { class: 'muted small' }, 'RFC 5424 messages from app “dnserv”, with the query as JSON. Blocked lookups are sent as notice, the rest as info.'),
+      h('select', { name: 'xproto', 'aria-label': 'Syslog protocol' }, [['udp', 'UDP'], ['tcp', 'TCP'], ['tls', 'TLS (encrypted)']].map(([p, t]) => h('option', { value: p, selected: (ex.syslog_proto || 'udp') === p }, t)))),
+    h('p', { class: 'muted small' }, 'RFC 5424 messages from app “dnserv”, with the query as JSON. Blocked lookups are sent as notice, the rest as info. TLS (port 6514 unless you give one) needs a certificate the server trusts, for the name or address you enter.'),
     h('label', { for: 'xurl' }, 'Web address'),
     h('input', { id: 'xurl', name: 'xurl', type: 'url', value: ex.url || '', placeholder: 'https://logs.example/ingest', spellcheck: 'false', autocapitalize: 'off' }),
     h('p', { class: 'muted small' }, 'Gets a POST every couple of seconds with one JSON object per line: time, node, client, name, type, result, rcode, ms, rule, list, upstream.'),
@@ -854,6 +865,7 @@ function exportCard(ex) {
     on ? h('p', { class: 'muted small' }, 'This server has sent ' + fmtNum(st.sent || 0) + ' queries' + (st.last_sent ? ', last ' + new Date(st.last_sent).toLocaleTimeString() : '') + '.' +
       (st.dropped ? ' ' + fmtNum(st.dropped) + ' couldn’t be queued.' : '') + (st.failed ? ' ' + fmtNum(st.failed) + ' failed to send.' : '')) : null,
     on && st.last_error ? msg('warn', 'Last problem: ' + st.last_error) : null,
+    plain,
     result,
     h('div', { class: 'actions' },
       h('button', { class: 'primary', type: 'submit' }, 'Save'),
@@ -866,6 +878,9 @@ function exportCard(ex) {
         try { await api('PUT', '/export', { syslog: '', url: '' }); toast('Query export turned off'); route(); } catch (e) { toast(e.message, 'err'); }
       } }, 'Turn off') : null),
   ], async (fm) => { await api('PUT', '/export', read(fm)); toast('Saved'); route(); });
+  f.addEventListener('input', plainNote);
+  f.addEventListener('change', plainNote);
+  plainNote();
   return h('div', { class: 'card' }, h('h2', {}, 'Send queries to your log system'), f);
 }
 

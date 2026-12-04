@@ -86,10 +86,12 @@ Everything DNServ does today, in more detail than the README.
   outcome, latency histograms, cache and upstream stats).
 - **Send queries to your log system.** System → General → **Send queries
   to your log system** sends a copy of every query (or only blocked ones)
-  to a syslog server (RFC 5424 over UDP or TCP, the query as JSON, blocked
-  lookups at notice) and/or a web address that takes JSON lines by POST
+  to a syslog server (RFC 5424 over UDP, TCP or TLS on 6514, the query as JSON,
+  blocked lookups at notice) and/or a web address that takes JSON lines by POST
   every couple of seconds (Vector, Fluent Bit, Logstash, Graylog, Splunk,
-  Loki through an agent), with an optional header and token. Each server
+  Loki through an agent), with an optional header and token. Use `https://` and TLS syslog when the
+  receiver is on another machine: the page warns when the target isn't
+  encrypted, and certificates are always checked. Each server
   sends its own queries; each line has the time, node, client (and its
   encrypted DNS ID as `client_id`, when it sent one), name, type, result,
   rcode, answer time, rule, list and upstream. **Send a test**
