@@ -760,6 +760,14 @@ func (a *API) patchSettings(w http.ResponseWriter, r *http.Request, p *Principal
 		}
 		patch.Records = &recs
 	}
+	if patch.ForwardZones != nil {
+		zones, err := config.NormalizeForwardZones(*patch.ForwardZones)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		patch.ForwardZones = &zones
+	}
 	next := a.Store.State().Settings
 	next.Merge(patch)
 	if err := next.Overlay(a.Base).Validate(); err != nil {
