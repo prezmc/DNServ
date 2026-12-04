@@ -58,6 +58,9 @@ type DNSConfig struct {
 	// Records are local DNS records, answered before filtering and
 	// before the router or upstream.
 	Records []Record `yaml:"records"`
+	// ForwardZones send chosen domains to their own DNS servers (a work
+	// network, a lab), ahead of the router and the usual upstream.
+	ForwardZones []ForwardZone `yaml:"forward_zones"`
 }
 
 // TLSConfig serves DNS over TLS (RFC 7858) and DNS over HTTPS (RFC 8484)
@@ -462,6 +465,9 @@ func (c Config) Validate() error {
 	}
 	if _, err := NormalizeRecords(c.DNS.Records); err != nil {
 		errs = append(errs, fmt.Errorf("dns.records: %w", err))
+	}
+	if _, err := NormalizeForwardZones(c.DNS.ForwardZones); err != nil {
+		errs = append(errs, fmt.Errorf("dns.forward_zones: %w", err))
 	}
 	if c.DNS.LocalDNS != "" {
 		if _, err := LocalDNSAddr(c.DNS.LocalDNS); err != nil {

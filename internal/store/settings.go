@@ -18,6 +18,8 @@ type Settings struct {
 	LocalDNS    *string          `json:"local_dns,omitempty"`
 	TimeZone    *string          `json:"time_zone,omitempty"`
 	Records     *[]config.Record `json:"records,omitempty"`
+	// ForwardZones send chosen domains to their own DNS servers.
+	ForwardZones *[]config.ForwardZone `json:"forward_zones,omitempty"`
 
 	FilteringEnabled *bool                `json:"filtering_enabled,omitempty"`
 	BlockMode        *string              `json:"block_mode,omitempty"`
@@ -74,6 +76,9 @@ func (s Settings) Overlay(base config.Config) config.Config {
 	}
 	if s.Records != nil {
 		c.DNS.Records = append([]config.Record(nil), (*s.Records)...)
+	}
+	if s.ForwardZones != nil {
+		c.DNS.ForwardZones = append([]config.ForwardZone(nil), (*s.ForwardZones)...)
 	}
 	if s.FilteringEnabled != nil {
 		c.Filtering.Enabled = *s.FilteringEnabled
@@ -158,6 +163,9 @@ func (s *Settings) Merge(p Settings) {
 	if p.Records != nil {
 		s.Records = p.Records
 	}
+	if p.ForwardZones != nil {
+		s.ForwardZones = p.ForwardZones
+	}
 	if p.FilteringEnabled != nil {
 		s.FilteringEnabled = p.FilteringEnabled
 	}
@@ -212,7 +220,7 @@ func (s *Settings) Merge(p Settings) {
 func (p Settings) Touches() (upstream, network, lists, rules bool) {
 	upstream = p.UpstreamMode != nil || p.UpstreamServers != nil || p.UpstreamStrategy != nil || p.TunnelInterface != nil ||
 		p.TunnelExpectedEgress != nil || p.TunnelOnDown != nil || p.CacheSize != nil
-	network = p.AllowedNets != nil || p.LocalDNS != nil || p.TimeZone != nil || p.Records != nil
+	network = p.AllowedNets != nil || p.LocalDNS != nil || p.TimeZone != nil || p.Records != nil || p.ForwardZones != nil
 	lists = p.Lists != nil || p.Allowlists != nil || p.BlockBypass != nil || p.BlockedServices != nil || p.SafeSearch != nil || p.FilteringEnabled != nil || p.BlockMode != nil ||
 		p.ThreatFeeds != nil || p.GeoData != nil || p.FlagCountries != nil || p.TrustedDomains != nil || p.RiskScoring != nil
 	rules = p.Rules != nil
