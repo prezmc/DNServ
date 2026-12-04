@@ -45,6 +45,7 @@ func TestDoQ(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := newTestServer(t, func(c *config.Config) {
 		c.DNS.TLS.DoQListen = []string{"127.0.0.1:0"}
+		c.DNS.TLS.DoTListen, c.DNS.TLS.DoHListen = nil, nil // defaults are privileged ports
 		c.DataDir = dir
 	}, up)
 	cert, _, _, err := LoadOrCreateCert(s.cfg.DNS.TLS, dir)
