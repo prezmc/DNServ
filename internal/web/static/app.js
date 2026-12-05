@@ -2130,11 +2130,13 @@ function countryName(cc) {
 const flag = (cc) => cc && /^[A-Za-z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1f1a5 + c.charCodeAt(0))) : '';
 
 // tldPicker lets top-level domains be blocked like services ("tld:ru").
+// Laid out like the services: one row per group, a count of what's
+// blocked in each, and the often-abused endings as toggles.
 function tldPicker(selected, tlds) {
   const ids = new Set(selected.filter(id => id.startsWith('tld:')));
   const known = new Set([...tlds.abused, ...tlds.country].map(t => 'tld:' + t));
   const generic = new Set(tlds.generic || []);
-  const cb = (t, text, title) => h('label', { class: 'inline', title: title || ('Blocks every name ending in .' + t) },
+  const cb = (t, text, title, cls) => h('label', { class: cls || 'inline', title: title || ('Blocks every name ending in .' + t) },
     h('input', { type: 'checkbox', 'data-service': 'tld:' + t, checked: ids.has('tld:' + t) }), text);
   const abused = tlds.abused.slice().sort();
   const countries = tlds.country.map(t => ({ t, name: countryName(t) })).sort((a, b) => a.name.localeCompare(b.name));
@@ -2152,30 +2154,49 @@ function tldPicker(selected, tlds) {
       h('div', { class: 'perms tld-list' }, worldwide.map(row))) : null,
     h('div', { class: 'tld-group' }, h('div', { class: 'small tld-head' }, 'Mostly used in their country'),
       h('div', { class: 'perms tld-list' }, countries.filter(c => !generic.has(c.t)).map(row))));
-  const search = h('input', { type: 'search', placeholder: 'Find a country or ending', 'aria-label': 'Find a country ending', class: 'mt-s', oninput: () => {
+  const search = h('input', { type: 'search', placeholder: 'Find a country or ending', 'aria-label': 'Find a country ending', class: 'mt-s', oninput: (ev) => {
+    ev.stopPropagation(); // finding isn't a change to save
     const q = search.value.trim().toLowerCase().replace(/^\./, '');
     list.querySelectorAll('label').forEach(l => { l.hidden = !!q && !l.dataset.search.includes(q); });
     list.querySelectorAll('.tld-group').forEach(g => { g.hidden = !g.querySelector('label:not([hidden])'); });
   } });
-  const countTicked = () => list.querySelectorAll('input:checked').length;
   const sum = h('summary', {});
-  const upd = () => { const n = countTicked(); sum.textContent = 'Country endings' + (n ? ' (' + n + ' blocked)' : ''); };
-  list.addEventListener('change', upd);
-  upd();
   const other = h('input', { type: 'text', spellcheck: 'false', placeholder: '.example, .xn--p1ai', 'aria-label': 'Other endings to block',
     value: [...ids].filter(id => !known.has(id)).map(id => '.' + id.slice(4)).join(', ') });
-  const box = h('div', { class: 'mt-s tld-pick' },
-    h('div', { class: 'muted small' }, 'Top-level domains'),
-    h('p', { class: 'muted small' }, 'Blocks every site whose name ends this way, such as all of .zip. It doesn’t depend on where a site is hosted.'),
-    h('div', { class: 'row spread' }, h('span', { class: 'small' }, 'Often abused'),
-      h('button', { type: 'button', class: 'link small', onclick: () => { const all = abused.every(t => box.querySelector('[data-service="tld:' + t + '"]').checked); abused.forEach(t => { box.querySelector('[data-service="tld:' + t + '"]').checked = !all; }); box.dispatchEvent(new Event('change', { bubbles: true })); } }, 'Tick or untick all')),
-    h('div', { class: 'perms' }, abused.map(t => cb(t, '.' + t, 'Cheap or free names that host a lot of scams and malware. Blocks every name ending in .' + t))),
-    h('details', { class: 'mt-s' }, sum,
-      search, list),
-    h('label', { class: 'small mt-s' }, 'Other endings'), other);
+  const abusedBox = h('div', { class: 'svc-tiles' }, abused.map(t => cb(t, '.' + t, 'Cheap or free names that host a lot of scams and malware. Blocks every name ending in .' + t, 'svc-tile')));
+  const abusedCount = h('span', { class: 'svc-count' });
+  const countryCount = h('span', { class: 'svc-count' });
+  const allBtn = h('button', { type: 'button', class: 'link small', onclick: () => {
+    const boxes = [...abusedBox.querySelectorAll('input')];
+    const all = boxes.every(c => c.checked);
+    boxes.forEach(c => { c.checked = !all; });
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  } });
+  const box = h('div', { class: 'svc-cats tld-pick' },
+    h('div', { class: 'svc-cat' },
+      h('div', { class: 'svc-cat-head' }, h('span', { class: 'svc-cat-name' }, 'Often abused'), abusedCount, allBtn),
+      h('div', {}, h('p', { class: 'muted small svc-note' }, 'Cheap or free endings that host a lot of scams and malware.'), abusedBox)),
+    h('div', { class: 'svc-cat' },
+      h('div', { class: 'svc-cat-head' }, h('span', { class: 'svc-cat-name' }, 'Countries'), countryCount),
+      h('details', {}, sum, search, list)),
+    h('div', { class: 'svc-cat' },
+      h('div', { class: 'svc-cat-head' }, h('label', { class: 'svc-cat-name', for: 'tld-other-' + (++tldPickerSeq) }, 'Other endings')),
+      h('div', {}, Object.assign(other, { id: 'tld-other-' + tldPickerSeq }), h('p', { class: 'muted small svc-note' }, 'Separate with commas or spaces.'))));
+  const count = (el, n, of) => { el.textContent = n ? n + ' blocked' : (of ? of + ' endings' : ''); el.classList.toggle('on', !!n); };
+  const upd = () => {
+    const a = abusedBox.querySelectorAll('input:checked').length, c = list.querySelectorAll('input:checked').length;
+    count(abusedCount, a, abused.length);
+    count(countryCount, c, countries.length);
+    allBtn.textContent = a === abused.length ? 'Unblock all' : 'Block all';
+    sum.textContent = c ? 'Show all country endings' : 'Choose country endings';
+  };
+  box.addEventListener('change', upd);
+  upd();
   box.readOther = () => other.value.split(/[\s,]+/).map(x => x.trim().toLowerCase().replace(/^\.+/, '')).filter(x => /^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(x)).map(x => 'tld:' + x);
+  box.count = () => box.querySelectorAll('input:checked').length + box.readOther().length;
   return box;
 }
+let tldPickerSeq = 0;
 
 let bundlesCache = null;
 const loadBundles = () => (bundlesCache = bundlesCache || api('GET', '/lists/bundles').then(r => r.bundles).catch((e) => { bundlesCache = null; throw e; }));
@@ -2215,31 +2236,93 @@ function bundlePicker(editor, on) {
   return box;
 }
 
-// servicePicker shows the service catalog as ticks grouped by category.
-// read() returns the ticked ids (or the starting ones until it has loaded).
+// servicePicker shows the blocked services, one row per category with a
+// count, as toggles that light up when blocked. A search box narrows them
+// and the blocked ones are listed at the top, each with a × to unblock.
+// The top-level domain picker is built alongside: on the settings page it
+// goes in its own section (picker.tld); in dialogs it sits below.
 function servicePicker(selected, label, collapsed) {
   selected = selected || [];
   const box = h('div', { class: 'services', 'aria-label': label || 'Blocked services' }, h('p', { class: 'muted small' }, 'Loading services…'));
   let loaded = false;
   let tld = null;
+  const tldSlot = h('div', { class: 'tld-slot' });
   loadServices().then((all) => {
     const cats = [];
     all.forEach(sv => { if (!cats.includes(sv.category)) cats.push(sv.category); });
     tld = tldsCache ? tldPicker(selected, tldsCache) : null;
-    box.replaceChildren(...cats.map(c => h('div', { class: 'mt-s' },
-      h('div', { class: 'muted small' }, c),
-      h('div', { class: 'perms' }, all.filter(sv => sv.category === c).map(sv => h('label', { class: 'inline', title: sv.domains.join(', ') },
-        h('input', { type: 'checkbox', 'data-service': sv.id, checked: selected.includes(sv.id) }), sv.name))))), ...(tld ? [tld] : []));
+    const chips = h('div', { class: 'svc-chosen', 'aria-live': 'polite' });
+    const none = h('p', { class: 'muted small', hidden: true }, 'No service matches. Block any other site with a custom rule.');
+    const rows = cats.map(c => {
+      const tiles = all.filter(sv => sv.category === c).map(sv => {
+        const el = h('label', { class: 'svc-tile', title: sv.domains.join(', ') },
+          h('input', { type: 'checkbox', 'data-service': sv.id, checked: selected.includes(sv.id) }), sv.name);
+        el.dataset.search = (sv.name + ' ' + c).toLowerCase();
+        el.dataset.domains = sv.domains.join(' ').toLowerCase();
+        return el;
+      });
+      const n = h('span', { class: 'svc-count' });
+      const allBtn = h('button', { type: 'button', class: 'link small', onclick: () => {
+        const shown = tiles.filter(t => !t.hidden); // while searching, only the ones found
+        const on = shown.every(t => t.firstChild.checked);
+        shown.forEach(t => { t.firstChild.checked = !on; });
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+      } });
+      const row = h('div', { class: 'svc-cat' }, h('div', { class: 'svc-cat-head' }, h('span', { class: 'svc-cat-name' }, c), n, allBtn), h('div', { class: 'svc-tiles' }, tiles));
+      row.upd = () => {
+        const k = tiles.filter(t => t.firstChild.checked).length;
+        n.textContent = k ? k + ' of ' + tiles.length + ' blocked' : tiles.length + (tiles.length === 1 ? ' service' : ' services');
+        n.classList.toggle('on', !!k);
+        const shown = tiles.filter(t => !t.hidden);
+        const word = shown.length < tiles.length ? ' these' : ' all';
+        allBtn.textContent = (shown.every(t => t.firstChild.checked) ? 'Unblock' : 'Block') + word;
+      };
+      row.tiles = tiles;
+      return row;
+    });
+    const search = h('input', { type: 'search', placeholder: 'Find a service, such as Roblox or tiktok.com', 'aria-label': 'Find a service', oninput: (ev) => {
+      ev.stopPropagation(); // finding isn't a change to save
+      const q = search.value.trim().toLowerCase();
+      rows.forEach(r => {
+        // Names match anywhere; domains match from their start (tiktok.com,
+        // not every domain with "ok" in it).
+        r.tiles.forEach(t => { t.hidden = !!q && !t.dataset.search.includes(q) && !t.dataset.domains.split(' ').some(d => d.startsWith(q)); });
+        r.hidden = !r.tiles.some(t => !t.hidden);
+      });
+      none.hidden = rows.some(r => !r.hidden);
+      rows.forEach(r => r.upd());
+    } });
+    const upd = () => {
+      rows.forEach(r => r.upd());
+      const on = rows.flatMap(r => r.tiles).filter(t => t.firstChild.checked);
+      fill(chips, on.length ? [h('span', { class: 'small muted' }, 'Blocked now:'), on.map(t => h('button', { type: 'button', class: 'svc-chip', title: 'Unblock ' + t.textContent, 'aria-label': 'Unblock ' + t.textContent,
+        onclick: () => { t.firstChild.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); } }, t.textContent, h('span', { 'aria-hidden': 'true' }, '×')))]
+        : h('span', { class: 'small muted' }, 'No services blocked yet.'));
+    };
+    box.replaceChildren(h('div', { class: 'svc-tools' }, search, chips), h('div', { class: 'svc-cats' }, rows), none, tldSlot);
+    box.addEventListener('change', upd);
+    upd();
+    if (tld) {
+      if (collapsed) tldSlot.append(h('div', { class: 'muted small mt' }, 'Top-level domains'), tld);
+    }
+    if (box.tld) box.tld.replaceChildren(tld || h('p', { class: 'muted small' }, 'This server has no list of endings.'));
     loaded = true;
-  }).catch(e => fill(box, h('p', { class: 'muted small' }, "Couldn't load the services: " + e.message)));
+  }).catch(e => {
+    fill(box, h('p', { class: 'muted small' }, "Couldn't load the services: " + e.message));
+    if (box.tld) box.tld.replaceChildren();
+  });
   box.read = () => {
     if (!loaded) return selected.slice();
-    const out = [...box.querySelectorAll('[data-service]')].filter(c => c.checked).map(c => c.dataset.service);
+    const out = [...box.querySelectorAll('[data-service]'), ...(tld && !box.contains(tld) ? tld.querySelectorAll('[data-service]') : [])].filter(c => c.checked).map(c => c.dataset.service);
     if (tld) tld.readOther().forEach(id => { if (!out.includes(id)) out.push(id); });
     else selected.filter(id => id.startsWith('tld:') && !out.includes(id)).forEach(id => out.push(id));
     return out;
   };
-  if (!collapsed) return box;
+  if (!collapsed) {
+    // Where the top-level domains go: the caller places box.tld.
+    box.tld = h('div', { class: 'tld-section' }, h('p', { class: 'muted small' }, 'Loading…'));
+    return box;
+  }
   // In dialogs: folded away, with a summary of what's ticked.
   const sum = h('summary', {});
   const names = () => {
@@ -4248,9 +4331,12 @@ async function settings(main, key) {
       form({ 'data-track': true }, [
         h('label', { class: 'inline' }, h('input', { type: 'checkbox', name: 'safe', checked: fl.SafeSearch }),
           'Safe search: Google, Bing and DuckDuckGo only show safe results, and YouTube uses Restricted Mode'),
-        h('h3', {}, 'Blocked for everyone'),
-        h('p', { class: 'muted small' }, 'Each one blocks the app and its website. To block a service for some devices only, or at some times, use a group on the Devices page. An allow rule of your own still wins.'),
+        h('h3', {}, 'Services blocked for everyone'),
+        h('p', { class: 'muted small' }, 'Each one blocks the app and its website. To block a service for some devices only, or at some times, use a group on the ', h('a', { href: '#/devices' }, 'Devices'), ' page. An allow rule of your own still wins.'),
         svc,
+        h('h3', { class: 'mt svc-section' }, 'Top-level domains blocked for everyone'),
+        h('p', { class: 'muted small' }, 'Blocks every site whose name ends this way, such as all of .zip. It doesn’t depend on where a site is hosted.'),
+        svc.tld,
         h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save')),
       ], (f) => save({ safe_search: f.elements.safe.checked, blocked_services: svc.read() },
         { safe_search: fl.SafeSearch, blocked_services: norm(fl.BlockedServices) }))));
