@@ -166,8 +166,13 @@ type CacheConfig struct {
 // FilteringConfig controls blocking.
 type FilteringConfig struct {
 	Enabled bool `yaml:"enabled"`
-	// BlockMode: "null_ip" (0.0.0.0 / ::), "nxdomain" or "refused".
+	// BlockMode: "null_ip" (0.0.0.0 / ::), "nxdomain", "refused", or
+	// "page" (the address of a page that says the site is blocked; see
+	// BlockPage).
 	BlockMode string `yaml:"block_mode"`
+	// BlockPage is where blocked names point in "page" mode, and what the
+	// page says.
+	BlockPage BlockPage `yaml:"block_page"`
 	// BlockTTL is the TTL on blocked answers.
 	BlockTTL time.Duration `yaml:"block_ttl"`
 	// Lists are blocklists by URL or local file path.
@@ -190,6 +195,35 @@ type FilteringConfig struct {
 	SafeSearch bool `yaml:"safe_search"`
 }
 
+// BlockPage is the block page setup. Every node serves the page, so the
+// addresses can be any node's (or a floating address).
+type BlockPage struct {
+	// IPv4 and IPv6 are the addresses blocked names resolve to. A family
+	// left empty gets 0.0.0.0 or ::, as in null_ip mode.
+	IPv4 string `yaml:"ipv4" json:"ipv4"`
+	IPv6 string `yaml:"ipv6" json:"ipv6"`
+	// Note is shown on the page, for example who to ask about a block.
+	Note string `yaml:"note" json:"note"`
+}
+
+// Check validates the block page addresses and note.
+func (b BlockPage) Check() error {
+	if b.IPv4 != "" {
+		if a, err := netip.ParseAddr(b.IPv4); err != nil || !a.Is4() || a.IsUnspecified() {
+			return fmt.Errorf("block page IPv4 address %q isn't valid", b.IPv4)
+		}
+	}
+	if b.IPv6 != "" {
+		if a, err := netip.ParseAddr(b.IPv6); err != nil || !a.Is6() || a.Is4In6() || a.IsUnspecified() {
+			return fmt.Errorf("block page IPv6 address %q isn't valid", b.IPv6)
+		}
+	}
+	if len([]rune(b.Note)) > 500 {
+		return errors.New("the block page note can be at most 500 characters")
+	}
+	return nil
+}
+
 // ListConfig is one blocklist or allowlist.
 type ListConfig struct {
 	Name    string `yaml:"name" json:"name"`
@@ -200,6 +234,9 @@ type ListConfig struct {
 // HTTPConfig serves health checks and metrics.
 type HTTPConfig struct {
 	Listen string `yaml:"listen"`
+	// BlockPageListen is where the block page is served while block_mode
+	// is "page" (usually ":80", since browsers open blocked sites there).
+	BlockPageListen string `yaml:"block_page_listen"`
 }
 
 // ClusterConfig is how nodes reach each other. Every node runs the cluster
@@ -299,7 +336,7 @@ func Default() Config {
 			BlockTTL:        10 * time.Second,
 			RefreshInterval: 24 * time.Hour,
 		},
-		HTTP:      HTTPConfig{Listen: ":8080"},
+		HTTP:      HTTPConfig{Listen: ":8080", BlockPageListen: ":80"},
 		Cluster:   ClusterConfig{Listen: ":8081"},
 		History:   HistoryConfig{Days: 30, StatsDays: 90},
 		Analytics: AnalyticsConfig{ThreatFeeds: true, Scoring: DefaultRiskScoring()},
@@ -372,6 +409,9 @@ func (c *Config) ApplyEnv(getenv func(string) string) error {
 	set("DNSERV_CLUSTER_LISTEN", func(v string) error { c.Cluster.Listen = v; return nil })
 	set("DNSERV_CLUSTER_ADVERTISE", func(v string) error { c.Cluster.Advertise = v; return nil })
 	set("DNSERV_BLOCK_MODE", func(v string) error { c.Filtering.BlockMode = v; return nil })
+	set("DNSERV_BLOCK_PAGE_IPV4", func(v string) error { c.Filtering.BlockPage.IPv4 = v; return nil })
+	set("DNSERV_BLOCK_PAGE_IPV6", func(v string) error { c.Filtering.BlockPage.IPv6 = v; return nil })
+	set("DNSERV_BLOCK_PAGE_LISTEN", func(v string) error { c.HTTP.BlockPageListen = v; return nil })
 	set("DNSERV_THREAT_FEEDS", func(v string) (err error) { c.Analytics.ThreatFeeds, err = strconv.ParseBool(v); return })
 	set("DNSERV_GEO_DATA", func(v string) (err error) { c.Analytics.GeoData, err = strconv.ParseBool(v); return })
 	set("DNSERV_HISTORY_DAYS", func(v string) (err error) { c.History.Days, err = strconv.Atoi(v); return })
@@ -470,6 +510,10 @@ func (c Config) Validate() error {
 	}
 	switch c.Filtering.BlockMode {
 	case "null_ip", "nxdomain", "refused":
+	case "page":
+		if c.Filtering.BlockPage.IPv4 == "" && c.Filtering.BlockPage.IPv6 == "" {
+			errs = append(errs, errors.New("filtering.block_page: give the address devices should open the block page at"))
+		}
 	default:
 		errs = append(errs, fmt.Errorf("filtering.block_mode: unknown mode %q", c.Filtering.BlockMode))
 	}
@@ -479,6 +523,9 @@ func (c Config) Validate() error {
 				errs = append(errs, fmt.Errorf("dns.allowed_nets: %q is not an IP or CIDR", n))
 			}
 		}
+	}
+	if err := c.Filtering.BlockPage.Check(); err != nil {
+		errs = append(errs, fmt.Errorf("filtering.block_page: %w", err))
 	}
 	if _, err := c.Location(); err != nil {
 		errs = append(errs, fmt.Errorf("time_zone: %q is not a known time zone (use a name like Europe/London)", c.TimeZone))

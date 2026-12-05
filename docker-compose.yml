@@ -18,6 +18,7 @@ services:
       - "${DNSERV_HTTPS_PORT:-443}:443/tcp"        # dashboard over HTTPS (https://<name>/) and DNS over HTTPS
       - "${DNSERV_WEB_PORT:-8080}:8080/tcp"        # dashboard, setup wizard, health and metrics
       - "${DNSERV_CLUSTER_PORT:-8081}:8081/tcp"    # node-to-node (clustering); only other DNServ servers use it
+      # - "80:80/tcp"                              # block page: remove the # if you pick "A page that says the site is blocked"
     volumes:
       - dnserv-data:/data
       - dnserv-updater:/run/dnserv-updater         # where it reaches the updater below

@@ -4185,16 +4185,34 @@ async function settings(main, key) {
       return el;
     };
     const block = listEditor('lists', fl.Lists), allow = listEditor('allowlists', fl.Allowlists);
+    const bp = fl.BlockPage || {};
+    const here = dnsAddress();
+    const bpNote = h('p', { class: 'small warn-text' });
+    const pageOpts = h('div', { class: 'indent', hidden: fl.BlockMode !== 'page' },
+      h('label', { for: 'bpv4' }, 'Address that shows the page (IPv4)'),
+      h('input', { id: 'bpv4', name: 'bpv4', type: 'text', spellcheck: 'false', value: bp.ipv4 || (fl.BlockMode !== 'page' && here.ok && !here.host.includes(':') ? here.host : ''), placeholder: '192.168.1.10' }),
+      h('label', { for: 'bpv6' }, 'IPv6 address (optional)'),
+      h('input', { id: 'bpv6', name: 'bpv6', type: 'text', spellcheck: 'false', value: bp.ipv6 || '' }),
+      h('label', { for: 'bpnote' }, 'Note on the page (optional)'),
+      h('textarea', { id: 'bpnote', name: 'bpnote', class: 'short', maxlength: 500, placeholder: 'Ask Sam if you need this site for work.' }, bp.note || ''),
+      h('p', { class: 'muted small' }, 'Blocked sites point at this DNServ server, which shows a page saying why. Any of your servers can show it. ',
+        h('b', {}, 'Only sites opened over plain http:// show the page.'), ' Most sites use HTTPS, and for those the browser shows its own certificate warning instead, so this is most useful on networks where people should know a block is on purpose. Needs port 80 open to this server: in docker-compose.yml, remove the # in front of the block page line.'),
+      bpNote);
+    if (fl.BlockMode === 'page') {
+      api('GET', '/status').then(st => { if (!st.block_page) bpNote.textContent = 'This server isn\u2019t showing the page: it couldn\u2019t open port 80. Check that nothing else uses it.'; }).catch(() => {});
+    }
     add('filtering', h('div', { class: 'card' },
-      h('h2', {}, 'Filtering ', origin('filtering_enabled', 'block_mode', 'block_bypass', 'lists', 'allowlists')),
+      h('h2', {}, 'Filtering ', origin('filtering_enabled', 'block_mode', 'block_page', 'block_bypass', 'lists', 'allowlists')),
       form({ 'data-track': true }, [
         h('label', { class: 'inline' }, h('input', { type: 'checkbox', name: 'enabled', checked: fl.Enabled }), 'Filtering on'),
         h('label', { class: 'inline' }, h('input', { type: 'checkbox', name: 'bypass', checked: fl.BlockBypass }), "Don't let devices skip DNServ (blocks apps' own encrypted DNS and iCloud Private Relay)"),
         h('label', { for: 'bmode' }, 'Blocked domains answer with'),
-        h('select', { id: 'bmode', name: 'bmode' },
+        h('select', { id: 'bmode', name: 'bmode', onchange: (ev) => { pageOpts.hidden = ev.target.value !== 'page'; } },
           h('option', { value: 'null_ip', selected: fl.BlockMode === 'null_ip' }, '0.0.0.0 / :: (fastest for apps)'),
           h('option', { value: 'nxdomain', selected: fl.BlockMode === 'nxdomain' }, 'Domain does not exist (NXDOMAIN)'),
-          h('option', { value: 'refused', selected: fl.BlockMode === 'refused' }, 'Refused')),
+          h('option', { value: 'refused', selected: fl.BlockMode === 'refused' }, 'Refused'),
+          h('option', { value: 'page', selected: fl.BlockMode === 'page' }, 'A page that says the site is blocked')),
+        pageOpts,
         h('h3', { class: 'mt' }, 'Protection level'),
         h('p', { class: 'muted small' }, 'The main blocklist, the same choice as in setup. Each level is one of the HaGeZi DNS blocklists, a widely used open-source project; a stronger level is a bigger list. Picking one swaps it in the blocklists below; click Save to use it.'),
         h('div', { class: 'choices' }, LEVELS.map(l => h('label', { class: 'choice' },
@@ -4213,9 +4231,11 @@ async function settings(main, key) {
         h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save')),
       ], (f) => save({
         filtering_enabled: f.elements.enabled.checked, block_bypass: f.elements.bypass.checked, block_mode: val(f, 'bmode'),
+        block_page: val(f, 'bmode') === 'page' ? { ipv4: val(f, 'bpv4').trim(), ipv6: val(f, 'bpv6').trim(), note: val(f, 'bpnote').trim() } : { ipv4: bp.ipv4 || '', ipv6: bp.ipv6 || '', note: bp.note || '' },
         lists: block.read(), allowlists: allow.read(),
       }, {
         filtering_enabled: fl.Enabled, block_bypass: fl.BlockBypass, block_mode: fl.BlockMode,
+        block_page: { ipv4: bp.ipv4 || '', ipv6: bp.ipv6 || '', note: bp.note || '' },
         lists: norm(fl.Lists).map(l => ({ name: l.name, url: l.url, enabled: l.enabled })), allowlists: norm(fl.Allowlists).map(l => ({ name: l.name, url: l.url, enabled: l.enabled })),
       }))));
   }

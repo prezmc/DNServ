@@ -26,7 +26,7 @@ COPY --from=build /out/dnserv /out/dnsbench /usr/local/bin/
 COPY dnserv.example.yaml /etc/dnserv/dnserv.example.yaml
 ENV DNSERV_CONFIG=/data/dnserv.yaml
 VOLUME /data
-EXPOSE 53/udp 53/tcp 853/tcp 853/udp 443/tcp 8080/tcp 8081/tcp
+EXPOSE 53/udp 53/tcp 80/tcp 853/tcp 853/udp 443/tcp 8080/tcp 8081/tcp
 # Starts as root only long enough to give /data to the dnserv user (65532),
 # so a folder mounted from a NAS works as it is, then switches to that user
 # for good (cmd/dnserv/privdrop_linux.go). Run with --user 65532 to skip it.

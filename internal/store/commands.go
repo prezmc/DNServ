@@ -1061,6 +1061,8 @@ func clearField(s *Settings, f string) error {
 		s.FilteringEnabled = nil
 	case "block_mode":
 		s.BlockMode = nil
+	case "block_page":
+		s.BlockPage = nil
 	case "block_bypass":
 		s.BlockBypass = nil
 	case "blocked_services":

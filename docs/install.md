@@ -174,7 +174,8 @@ These variables give a server its starting values, for people who use
 | `DNSERV_LOCAL_DNS` | `192.168.1.1` | your router, for device names and local names |
 | `DNSERV_TIME_ZONE` | `Europe/London` | time zone for group schedules (default: the container's `TZ`, else UTC) |
 | `DNSERV_BLOCK_BYPASS` | `true` | block public DoH resolvers and Private Relay |
-| `DNSERV_BLOCK_MODE` | `nxdomain` | `null_ip`, `nxdomain` or `refused` |
+| `DNSERV_BLOCK_MODE` | `nxdomain` | `null_ip`, `nxdomain`, `refused` or `page` |
+| `DNSERV_BLOCK_PAGE_IPV4` | `192.168.1.10` | where blocked names point in `page` mode (`DNSERV_BLOCK_PAGE_IPV6` for IPv6) |
 | `DNSERV_THREAT_FEEDS` | `false` | download threat feeds for risk scores (default on) |
 | `DNSERV_HISTORY_DAYS` | `14` | days of individual queries each node keeps (0 = none) |
 | `DNSERV_STATS_DAYS` | `90` | days of hourly totals each node keeps (0 = none) |

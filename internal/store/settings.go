@@ -24,6 +24,7 @@ type Settings struct {
 
 	FilteringEnabled *bool                `json:"filtering_enabled,omitempty"`
 	BlockMode        *string              `json:"block_mode,omitempty"`
+	BlockPage        *config.BlockPage    `json:"block_page,omitempty"`
 	BlockBypass      *bool                `json:"block_bypass,omitempty"`
 	BlockedServices  *[]string            `json:"blocked_services,omitempty"`
 	SafeSearch       *bool                `json:"safe_search,omitempty"`
@@ -89,6 +90,9 @@ func (s Settings) Overlay(base config.Config) config.Config {
 	}
 	if s.BlockMode != nil {
 		c.Filtering.BlockMode = *s.BlockMode
+	}
+	if s.BlockPage != nil {
+		c.Filtering.BlockPage = *s.BlockPage
 	}
 	if s.BlockBypass != nil {
 		c.Filtering.BlockBypass = *s.BlockBypass
@@ -179,6 +183,9 @@ func (s *Settings) Merge(p Settings) {
 	if p.BlockMode != nil {
 		s.BlockMode = p.BlockMode
 	}
+	if p.BlockPage != nil {
+		s.BlockPage = p.BlockPage
+	}
 	if p.BlockBypass != nil {
 		s.BlockBypass = p.BlockBypass
 	}
@@ -228,7 +235,7 @@ func (p Settings) Touches() (upstream, network, lists, rules bool) {
 	upstream = p.UpstreamMode != nil || p.UpstreamServers != nil || p.UpstreamStrategy != nil || p.UpstreamDNSSEC != nil || p.TunnelInterface != nil ||
 		p.TunnelExpectedEgress != nil || p.TunnelOnDown != nil || p.CacheSize != nil
 	network = p.AllowedNets != nil || p.LocalDNS != nil || p.TimeZone != nil || p.Records != nil || p.ForwardZones != nil
-	lists = p.Lists != nil || p.Allowlists != nil || p.BlockBypass != nil || p.BlockedServices != nil || p.SafeSearch != nil || p.FilteringEnabled != nil || p.BlockMode != nil ||
+	lists = p.Lists != nil || p.Allowlists != nil || p.BlockBypass != nil || p.BlockedServices != nil || p.SafeSearch != nil || p.FilteringEnabled != nil || p.BlockMode != nil || p.BlockPage != nil ||
 		p.ThreatFeeds != nil || p.GeoData != nil || p.FlagCountries != nil || p.TrustedDomains != nil || p.RiskScoring != nil
 	rules = p.Rules != nil
 	return

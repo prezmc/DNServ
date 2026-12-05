@@ -93,3 +93,21 @@ func TestApplyEnv(t *testing.T) {
 		t.Fatal("bad boolean must be rejected")
 	}
 }
+
+func TestBlockPageValidation(t *testing.T) {
+	c := Default()
+	c.Filtering.BlockMode = "page"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "block_page") {
+		t.Fatalf("page mode without an address: %v", err)
+	}
+	for _, bad := range []BlockPage{{IPv4: "fd00::1"}, {IPv4: "0.0.0.0"}, {IPv6: "10.0.0.1"}, {IPv4: "nope"}, {IPv4: "10.0.0.1", Note: strings.Repeat("x", 501)}} {
+		c.Filtering.BlockPage = bad
+		if err := c.Validate(); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	c.Filtering.BlockPage = BlockPage{IPv4: "192.168.1.10", IPv6: "fd00::10", Note: "Ask Sam"}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
