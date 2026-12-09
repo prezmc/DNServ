@@ -3958,7 +3958,14 @@ async function reportsPage(main) {
     h('summary', {}, 'Automatic reports ', h('span', { class: 'pill ' + (on ? 'ok' : '') }, on ? [info.weekly ? 'Weekly' : '', info.weekly && info.monthly ? ' + ' : '', info.monthly ? 'Monthly' : ''] : 'Off')),
     h('p', { class: 'muted small' }, 'Once a week (Monday to Sunday) or once a month, every server sums up what each device did and flags anything worth a look: risky domains, blocked apps it kept trying, sudden jumps in activity, new devices and new sites. Reports are made in the background from the saved history, never while answering lookups, and stay on your servers (the last 26 weekly and 24 monthly). Times are in ', info.zone, '.'),
     h('div', { class: 'row' }, toggle('weekly', 'Weekly'), toggle('monthly', 'Monthly')),
-    isAdmin() ? null : h('p', { class: 'muted small' }, 'Only an admin can turn reports on or off.')));
+    isAdmin() ? h('div', { class: 'row rep-actions' },
+      h('button', { type: 'button', onclick: (ev) => runReport(ev.currentTarget, { kind: 'weekly' }) }, 'Make last week’s report now'),
+      h('button', { type: 'button', onclick: (ev) => runReport(ev.currentTarget, { kind: 'monthly' }) }, 'Make last month’s report now'),
+      reports.length ? h('button', { type: 'button', class: 'danger', onclick: async () => {
+        if (!await ask('Delete all ' + plural(reports.length, 'saved report', 'saved reports') + ' on every server? They won’t be made again on their own; you can make the last week’s or month’s again with the buttons above.', 'Delete all')) return;
+        try { await api('DELETE', '/reports/all'); toast('All reports deleted.'); history.replaceState(null, '', '#/reports'); shownHash = location.hash; route(); } catch (e) { toast(e.message, 'err'); }
+      } }, 'Delete all reports') : null)
+      : h('p', { class: 'muted small' }, 'Only an admin can turn reports on or off, make them again or delete them.')));
   // The picker: saved reports, and the current period so far.
   const opts = reports.map(r => ({ key: r.id, label: reportTitle(r) + (r.attention ? ' · ' + plural(r.attention, 'device needs', 'devices need') + ' a look' : '') }));
   opts.push({ key: 'preview:weekly', label: 'This week so far' }, { key: 'preview:monthly', label: 'This month so far' });
@@ -3976,6 +3983,22 @@ async function reportsPage(main) {
     reportView(body, rep);
   }
   await load();
+}
+
+// runReport makes a report again (a saved one by id, or the last finished
+// week or month by kind) and opens it.
+async function runReport(btn, body) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Adding up…';
+  try {
+    const r = await api('POST', '/reports/run', body);
+    const failed = (r.servers || []).filter(x => !x.ok);
+    toast(failed.length ? 'Report made, but not saved on ' + failed.map(x => x.server + ' (' + x.error + ')').join(', ') + '.' : 'Report made on every server.', failed.length ? 'err' : undefined);
+    history.replaceState(null, '', '#/reports?id=' + encodeURIComponent(r.id));
+    shownHash = location.hash;
+    route();
+  } catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = label; }
 }
 
 function fmtDay(d) { return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); }
@@ -4010,6 +4033,12 @@ function reportView(box, rep) {
       h('p', { class: 'muted small' }, fmtDay(from), ' to ', fmtDay(new Date(to.getTime() - 1000)), ' · times in ', rep.zone,
         rep.preview ? ' · added up just now, not saved' : ' · made ' + fmtTime(rep.generated)),
       coverage(rep.nodes),
+      isAdmin() && !rep.preview ? h('div', { class: 'row rep-actions no-print' },
+        h('button', { type: 'button', title: 'Add this period up again from the history, on every server', onclick: (ev) => runReport(ev.currentTarget, { id: rep.id }) }, 'Run again'),
+        h('button', { type: 'button', class: 'danger', onclick: async () => {
+          if (!await ask('Delete the report for ' + reportTitle(rep) + ' on every server? It won’t be made again on its own; Run again or “Make last ' + (rep.kind === 'monthly' ? 'month' : 'week') + '’s report now” brings it back.', 'Delete report')) return;
+          try { await api('DELETE', '/reports/' + encodeURIComponent(rep.id)); toast('Report deleted.'); history.replaceState(null, '', '#/reports'); shownHash = location.hash; route(); } catch (e) { toast(e.message, 'err'); }
+        } }, 'Delete')) : null,
       rep.compared ? null : h('p', { class: 'muted small' }, 'History before this period is too short to compare with, so “usual activity” and “new sites” are left out.')),
     h('div', { class: 'grid' },
       tile('Devices', fmtNum(devs.length + (rep.more || 0))),

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -15,6 +16,23 @@ import (
 	"github.com/prezmc/dnserv/internal/querylog"
 	"github.com/prezmc/dnserv/internal/threat"
 )
+
+func TestParseReportID(t *testing.T) {
+	loc := time.FixedZone("X", -5*3600)
+	kind, from, to, ok := parseReportID("month-2026-02", loc)
+	if !ok || kind != ReportMonthly || !from.Equal(time.Date(2026, 2, 1, 0, 0, 0, 0, loc)) || !to.Equal(time.Date(2026, 3, 1, 0, 0, 0, 0, loc)) {
+		t.Errorf("month: %v %v %v %v", kind, from, to, ok)
+	}
+	kind, from, _, ok = parseReportID("week-2026-11-30", loc)
+	if !ok || kind != ReportWeekly || !from.Equal(time.Date(2026, 11, 30, 0, 0, 0, 0, loc)) {
+		t.Errorf("week: %v %v %v", kind, from, ok)
+	}
+	for _, bad := range []string{"week-2026-12-01", "month-2026-13", "all", "../x"} {
+		if _, _, _, ok := parseReportID(bad, loc); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
 
 func TestReportPeriod(t *testing.T) {
 	loc := time.FixedZone("X", 3600)
@@ -155,6 +173,48 @@ func TestDeviceReports(t *testing.T) {
 	}
 	admin.want(404, "GET", "/api/v1/reports/week-1999-01-04", nil, nil)
 	admin.want(400, "GET", "/api/v1/reports/preview?kind=daily", nil, nil)
+	// Deleted by hand: gone, and not made again by the loop.
+	id := list.Reports[0].ID
+	var del struct {
+		Deleted int            `json:"deleted"`
+		Servers []ServerResult `json:"servers"`
+	}
+	admin.want(200, "DELETE", "/api/v1/reports/"+id, nil, &del)
+	if del.Deleted != 1 || len(del.Servers) != 1 || !del.Servers[0].OK {
+		t.Fatalf("delete = %+v", del)
+	}
+	e.api.reportsDue(context.Background())
+	admin.want(200, "GET", "/api/v1/reports", nil, &list)
+	if len(list.Reports) != 0 {
+		t.Fatalf("deleted report made again: %+v", list.Reports)
+	}
+	// Run again by hand, by id or by kind.
+	var ran struct {
+		ID      string `json:"id"`
+		Devices int    `json:"devices"`
+	}
+	admin.want(200, "POST", "/api/v1/reports/run", map[string]string{"id": id}, &ran)
+	if ran.ID != id || ran.Devices != 3 {
+		t.Fatalf("run = %+v", ran)
+	}
+	admin.want(200, "POST", "/api/v1/reports/run", map[string]string{"kind": "weekly"}, &ran)
+	admin.want(200, "GET", "/api/v1/reports", nil, &list)
+	if len(list.Reports) != 1 || list.Reports[0].ID != id {
+		t.Fatalf("after run: %+v", list.Reports)
+	}
+	admin.want(400, "POST", "/api/v1/reports/run", map[string]string{"id": reportID(ReportWeekly, thisWeek)}, nil) // not over yet
+	admin.want(400, "POST", "/api/v1/reports/run", map[string]string{"id": "week-2026-12-08"}, nil)                // not a Monday
+	admin.want(400, "POST", "/api/v1/reports/run", map[string]string{"kind": "daily"}, nil)
+	admin.want(400, "DELETE", "/api/v1/reports/nope", nil, nil)
+	// Delete all: nothing left, and the loop leaves it so.
+	admin.want(200, "DELETE", "/api/v1/reports/all", nil, &del)
+	e.api.reportsDue(context.Background())
+	admin.want(200, "GET", "/api/v1/reports", nil, &list)
+	if del.Deleted != 1 || len(list.Reports) != 0 {
+		t.Fatalf("delete all: %d deleted, %d left", del.Deleted, len(list.Reports))
+	}
+	admin.want(200, "POST", "/api/v1/reports/run", map[string]string{"id": id}, nil)
+
 	// Clearing history takes the reports with it, and they aren't made
 	// again from the emptied history.
 	if err := e.api.ClearReports(); err != nil {
@@ -164,5 +224,32 @@ func TestDeviceReports(t *testing.T) {
 	admin.want(200, "GET", "/api/v1/reports", nil, &list)
 	if len(list.Reports) != 0 {
 		t.Errorf("%d reports after clearing", len(list.Reports))
+	}
+}
+
+func TestReportsPeerHandler(t *testing.T) {
+	e := newEnv(t)
+	e.api.ReportsDir = t.TempDir()
+	rep := &DeviceReport{ID: "week-2026-11-30", Kind: ReportWeekly}
+	body, _ := json.Marshal(peerReportsReq{Op: "save", Report: rep})
+	if _, err := e.api.ReportsPeerHandler(context.Background(), body); err != nil {
+		t.Fatal(err)
+	}
+	if !e.api.reportExists(rep.ID) {
+		t.Fatal("not saved")
+	}
+	body, _ = json.Marshal(peerReportsReq{Op: "delete", ID: rep.ID})
+	n, err := e.api.ReportsPeerHandler(context.Background(), body)
+	if err != nil || n.(int) != 1 {
+		t.Fatalf("delete: %v %v", n, err)
+	}
+	if _, err := e.api.loadReport(rep.ID); err == nil {
+		t.Error("still there")
+	}
+	for _, bad := range []peerReportsReq{{Op: "save", Report: &DeviceReport{ID: "../x"}}, {Op: "delete", ID: "../x"}, {Op: "drop"}} {
+		body, _ = json.Marshal(bad)
+		if _, err := e.api.ReportsPeerHandler(context.Background(), body); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
 	}
 }

@@ -379,6 +379,7 @@ func run() error {
 	// made in the background from history.
 	if hist != nil {
 		adm.ReportsDir = filepath.Join(cfg.DataDir, "reports")
+		cl.Handle(api.PeerReports, adm.ReportsPeerHandler)
 		go adm.RunReports(ctx)
 	}
 	adm.CheckDomain = engine.Lookup
