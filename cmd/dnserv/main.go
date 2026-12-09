@@ -70,6 +70,7 @@ func run() error {
 	resetPassword := flag.Bool("reset-password", false, "with -reset-mfa: also set and print a new temporary password")
 	updater := flag.Bool("updater", false, "run as the updater container, which installs new versions of its DNServ container (needs the Docker socket)")
 	installUpdater := flag.Bool("install-updater", false, "one-time setup: add the updater next to this server's DNServ container (needs the Docker socket; see docs/updates.md)")
+	neighborsHelper := flag.Bool("neighbors", false, "run as the hardware address helper container, which shares the host's neighbor (ARP) table with DNServ (needs the host's network; see docs/devices.md)")
 	installTarget := flag.String("target", "", "with -install-updater: the DNServ container's name, when there is more than one")
 	flag.Parse()
 
@@ -89,6 +90,9 @@ func run() error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 	if *updater {
 		return runUpdater(log)
+	}
+	if *neighborsHelper {
+		return runNeighbors(log)
 	}
 	if *installUpdater {
 		return update.InstallUpdater(context.Background(), update.NewDocker(envOr("DOCKER_SOCKET", "/var/run/docker.sock")), *installTarget, os.Stdout, log.With("component", "install-updater"))
@@ -249,7 +253,14 @@ func run() error {
 			g.SetObserver(obs)
 		}
 	}
-	srv.SetPolicy(policy.BuildWith(boot, cfg.Filtering.Rules))
+	// Hardware addresses, from the optional helper container.
+	mac := newMACs(log)
+	go mac.Run(ctx)
+	srv.SetPolicy(policy.BuildWith(boot, cfg.Filtering.Rules).WithMACs(mac.lookup(cfg.Devices.ByMAC)))
+	if hist != nil {
+		hist.SetMACs(mac.lookup(cfg.Devices.ByMAC))
+	}
+	mac.Set(cfg.Devices.ByMAC)
 	selfID := cl.ID() // fixed for the life of the node
 	setPause(srv, boot, selfID)
 	if loc, err := cfg.Location(); err == nil {
@@ -311,6 +322,8 @@ func run() error {
 	adm := api.New(st, sessions, base, log.With("component", "api"))
 	adm.AllowedOrigins = splitList(os.Getenv("DNSERV_ALLOWED_ORIGINS"))
 	adm.Cluster = cl
+	adm.Neighbors = mac.table
+	wireMACStatus(cl, mac, adm)
 	// Scheduled backups: each node keeps its own in /data/backups; the
 	// leader also writes to the off-box folder when one is set.
 	adm.Backups = &backup.Manager{
@@ -601,9 +614,18 @@ func run() error {
 		old := shown
 		shown = new
 		// Groups are cheap to compile, so apply them right here.
+		macsChanged := !reflect.DeepEqual(old.Settings.DeviceMACs, new.Settings.DeviceMACs)
 		if !reflect.DeepEqual(old.Groups, new.Groups) || !reflect.DeepEqual(old.Devices, new.Devices) ||
-			!reflect.DeepEqual(old.Settings.Rules, new.Settings.Rules) {
-			srv.SetPolicy(policy.BuildWith(new, new.Settings.Overlay(base).Filtering.Rules))
+			!reflect.DeepEqual(old.Settings.Rules, new.Settings.Rules) || macsChanged {
+			eff := new.Settings.Overlay(base)
+			srv.SetPolicy(policy.BuildWith(new, eff.Filtering.Rules).WithMACs(mac.lookup(eff.Devices.ByMAC)))
+		}
+		if macsChanged {
+			on := new.Settings.Overlay(base).Devices.ByMAC
+			if hist != nil {
+				hist.SetMACs(mac.lookup(on))
+			}
+			mac.Set(on)
 		}
 		// A group that picks a list switched off for the household needs
 		// it loaded.

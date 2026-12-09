@@ -45,12 +45,7 @@ func (s *Store) cacheMiss(ctx context.Context, q *Query, res *Result) error {
 	}
 	args := []any{q.From.UnixMicro(), q.To.UnixMicro(), codeAnswered, codeCached, codeStale, codeFailed}
 	w := ` WHERE t >= ? AND t < ? AND result IN (?, ?, ?, ?)`
-	if len(q.Clients) > 0 {
-		w += ` AND client IN (` + placeholders(len(q.Clients)) + `)`
-		for _, c := range q.Clients {
-			args = append(args, c)
-		}
-	}
+	w, args = andClients(q, w, args)
 	type key struct{ reason, name string }
 	byName := map[key]*Miss{}
 	totals := map[string]int64{}
@@ -75,7 +70,7 @@ func (s *Store) cacheMiss(ctx context.Context, q *Query, res *Result) error {
 			m.TTL = ttl
 		}
 	}
-	err := collect(ctx, s.db, `SELECT name, qtype, t, result, COALESCE(ttl, -1) FROM queries`+w+` ORDER BY name, qtype, t`, args, func(r *sql.Rows) error {
+	err := collect(ctx, s.db, `SELECT name, qtype, t, result, COALESCE(ttl, -1) FROM `+queriesFrom(q)+w+` ORDER BY name, qtype, t`, args, func(r *sql.Rows) error {
 		var name, qtype string
 		var t, ttl int64
 		var result int

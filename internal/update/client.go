@@ -90,3 +90,20 @@ func (c *Client) Start(ctx context.Context, req Request) (*Job, error) {
 	}
 	return &j, nil
 }
+
+// SetNeighbors asks the updater to start or remove the hardware address
+// helper. Updaters from before the helper answer ErrNoNeighbors.
+func (c *Client) SetNeighbors(ctx context.Context, on bool) (*NeighborsState, error) {
+	st, err := c.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Neighbors {
+		return nil, ErrNoNeighbors
+	}
+	var out NeighborsState
+	if err := c.call(ctx, http.MethodPost, "/v1/neighbors", NeighborsRequest{On: on}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

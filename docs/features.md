@@ -178,6 +178,10 @@ Everything DNServ does today, in more detail than the README.
   device by its ID and lists its lookups from any address, the Devices
   page counts them together.
   AdGuard Home ClientIDs come across in the importer.
+- **Devices by hardware address.** Optional, under Devices & groups: a
+  small helper next to DNServ reads the server's neighbor (ARP) table, so
+  devices on the same network keep their name, group and history when
+  DHCP gives them a new IP address. See [devices.md](devices.md).
 - **Analytics and query history.** Each node keeps its own query history
   in SQLite (`/data/history.db`): every query for 30 days and hourly
   totals for 90 by default (System → General → Query history, admins only; 0

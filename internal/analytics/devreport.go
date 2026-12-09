@@ -101,14 +101,9 @@ func (s *Store) report(ctx context.Context, q *Query, res *Result) error {
 		return d
 	}
 	w, args := " WHERE hour >= ? AND hour < ?", []any{from, to}
-	if len(q.Clients) > 0 {
-		w += " AND client IN (" + placeholders(len(q.Clients)) + ")"
-		for _, c := range q.Clients {
-			args = append(args, c)
-		}
-	}
+	w, args = andClients(q, w, args)
 	// Totals by result, hour of day and day, in one pass over the hours.
-	err := collect(ctx, s.db, `SELECT client, hour, result, SUM(n), SUM(ms) FROM hourly`+w+` GROUP BY client, hour, result`, args, func(r *sql.Rows) error {
+	err := collect(ctx, s.db, `SELECT client, hour, result, SUM(n), SUM(ms) FROM `+hourlyFrom(q)+w+` GROUP BY client, hour, result`, args, func(r *sql.Rows) error {
 		var (
 			c       string
 			hour, n int64
@@ -132,7 +127,7 @@ func (s *Store) report(ctx context.Context, q *Query, res *Result) error {
 	}
 	// Domains per device.
 	names := map[string][]ActivityName{}
-	err = collect(ctx, s.db, `SELECT client, name, SUM(n), SUM(CASE WHEN result = ? THEN n ELSE 0 END) FROM hourly`+w+` GROUP BY client, name`,
+	err = collect(ctx, s.db, `SELECT client, name, SUM(n), SUM(CASE WHEN result = ? THEN n ELSE 0 END) FROM `+hourlyFrom(q)+w+` GROUP BY client, name`,
 		append([]any{codeBlocked}, args...), func(r *sql.Rows) error {
 			var c string
 			var a ActivityName
@@ -186,13 +181,8 @@ func (s *Store) report(ctx context.Context, q *Query, res *Result) error {
 	// domains it already looked up.
 	if q.Baseline > 0 {
 		bw, bargs := " WHERE hour >= ? AND hour < ?", []any{base, from}
-		if len(q.Clients) > 0 {
-			bw += " AND client IN (" + placeholders(len(q.Clients)) + ")"
-			for _, c := range q.Clients {
-				bargs = append(bargs, c)
-			}
-		}
-		err = collect(ctx, s.db, `SELECT client, SUM(n), MIN(hour) FROM hourly`+bw+` GROUP BY client`, bargs, func(r *sql.Rows) error {
+		bw, bargs = andClients(q, bw, bargs)
+		err = collect(ctx, s.db, `SELECT client, SUM(n), MIN(hour) FROM `+hourlyFrom(q)+bw+` GROUP BY client`, bargs, func(r *sql.Rows) error {
 			var c string
 			var n, first int64
 			if err := r.Scan(&c, &n, &first); err != nil {
@@ -214,7 +204,7 @@ func (s *Store) report(ctx context.Context, q *Query, res *Result) error {
 			for i, a := range d.Names {
 				idx[a.Name] = i
 			}
-			err := collect(ctx, s.db, `SELECT DISTINCT name FROM hourly WHERE client = ? AND hour >= ? AND hour < ?`, []any{c, base, from}, func(r *sql.Rows) error {
+			err := collect(ctx, s.db, `SELECT DISTINCT name FROM `+hourlyFrom(q)+` WHERE client = ? AND hour >= ? AND hour < ?`, []any{c, base, from}, func(r *sql.Rows) error {
 				var n string
 				if err := r.Scan(&n); err != nil {
 					return err

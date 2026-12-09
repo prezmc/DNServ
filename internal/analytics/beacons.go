@@ -37,12 +37,7 @@ func (s *Store) beacons(ctx context.Context, q *Query, res *Result) error {
 	}
 	args := []any{q.From.UnixMicro(), q.To.UnixMicro()}
 	w := ` WHERE t >= ? AND t < ?`
-	if len(q.Clients) > 0 {
-		w += ` AND client IN (` + placeholders(len(q.Clients)) + `)`
-		for _, c := range q.Clients {
-			args = append(args, c)
-		}
-	}
+	w, args = andClients(q, w, args)
 	var (
 		curClient, curName string
 		times              []int64
@@ -56,7 +51,7 @@ func (s *Store) beacons(ctx context.Context, q *Query, res *Result) error {
 		}
 		times, blocked = times[:0], 0
 	}
-	err := collect(ctx, s.db, `SELECT client, name, t / 1000000, result FROM queries`+w+` ORDER BY client, name, t`, args, func(r *sql.Rows) error {
+	err := collect(ctx, s.db, `SELECT client, name, t / 1000000, result FROM `+queriesFrom(q)+w+` ORDER BY client, name, t`, args, func(r *sql.Rows) error {
 		var client, name string
 		var t int64
 		var result int

@@ -46,6 +46,8 @@ type Settings struct {
 	RiskScoring *config.RiskScoring `json:"risk_scoring,omitempty"`
 	// Reports turns the weekly and monthly device reports on or off.
 	Reports *config.ReportsConfig `json:"reports,omitempty"`
+	// DeviceMACs identifies devices by hardware (MAC) address.
+	DeviceMACs *bool `json:"device_macs,omitempty"`
 }
 
 // Overlay returns base with every set field replaced.
@@ -140,6 +142,9 @@ func (s Settings) Overlay(base config.Config) config.Config {
 	}
 	if s.Reports != nil {
 		c.Analytics.Reports = *s.Reports
+	}
+	if s.DeviceMACs != nil {
+		c.Devices.ByMAC = *s.DeviceMACs
 	}
 	return c
 }
@@ -236,6 +241,9 @@ func (s *Settings) Merge(p Settings) {
 	if p.Reports != nil {
 		s.Reports = p.Reports
 	}
+	if p.DeviceMACs != nil {
+		s.DeviceMACs = p.DeviceMACs
+	}
 }
 
 // Touches reports which permission areas a patch changes.
@@ -250,8 +258,8 @@ func (p Settings) Touches() (upstream, network, lists, rules bool) {
 }
 
 // TouchesHistory reports whether a patch changes how long query history is
-// kept or the device reports made from it (admin decisions, since they
-// are about privacy).
+// kept, the device reports made from it, or whether devices are tracked
+// by hardware address (admin decisions, since they are about privacy).
 func (p Settings) TouchesHistory() bool {
-	return p.HistoryDays != nil || p.StatsDays != nil || p.Reports != nil
+	return p.HistoryDays != nil || p.StatsDays != nil || p.Reports != nil || p.DeviceMACs != nil
 }

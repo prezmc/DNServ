@@ -30,10 +30,20 @@ type Config struct {
 	Cluster   ClusterConfig   `yaml:"cluster"`
 	History   HistoryConfig   `yaml:"history"`
 	Analytics AnalyticsConfig `yaml:"analytics"`
+	Devices   DevicesConfig   `yaml:"devices"`
 	DataDir   string          `yaml:"data_dir"`
 	// TimeZone is an IANA name such as "Europe/London" used for group
 	// schedules. Empty means the container's TZ, or UTC.
 	TimeZone string `yaml:"time_zone"`
+}
+
+// DevicesConfig controls how clients are told apart.
+type DevicesConfig struct {
+	// ByMAC identifies devices by their hardware (MAC) address, read from
+	// the server's neighbor table by the helper container (dnserv
+	// -neighbors), so a device keeps its name, group and history when its
+	// IP address changes. Off by default.
+	ByMAC bool `yaml:"by_mac"`
 }
 
 // DNSConfig controls the listeners that serve clients.

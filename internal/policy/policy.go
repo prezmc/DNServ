@@ -22,6 +22,14 @@ type Set struct {
 	// from an ID.
 	byClient map[string]*Group
 	known    map[string]bool
+	// byMAC is by hardware address, used while mac says which address
+	// a client IP has. knownMAC holds every device's hardware addresses,
+	// grouped or not; macAddrs the IP addresses of devices that have
+	// any, which are theirs only while no other device holds them.
+	byMAC    map[string]*Group
+	knownMAC map[string]bool
+	macAddrs map[netip.Addr]bool
+	mac      func(netip.Addr) (string, bool)
 }
 
 // Group is one compiled group.
@@ -59,7 +67,8 @@ func Build(st *store.State) *Set {
 // don't parse are skipped (the API refuses them, so this only matters for
 // hand-edited state).
 func BuildWith(st *store.State, rules []string) *Set {
-	s := &Set{byAddr: map[netip.Addr]*Group{}, byID: map[string]*Group{}, byClient: map[string]*Group{}, known: map[string]bool{}}
+	s := &Set{byAddr: map[netip.Addr]*Group{}, byID: map[string]*Group{}, byClient: map[string]*Group{}, known: map[string]bool{},
+		byMAC: map[string]*Group{}, knownMAC: map[string]bool{}, macAddrs: map[netip.Addr]bool{}}
 	compiled := s.byID
 	for id, g0 := range st.Groups {
 		g := g0.Shared()
@@ -97,12 +106,25 @@ func BuildWith(st *store.State, rules []string) *Set {
 		for _, id := range d.ClientIDs {
 			s.known[id] = true
 		}
+		for _, m := range d.MACs {
+			s.knownMAC[m] = true
+		}
+		if len(d.MACs) > 0 {
+			for _, a := range d.Addrs {
+				if ip, err := netip.ParseAddr(a); err == nil {
+					s.macAddrs[ip.Unmap()] = true
+				}
+			}
+		}
 		g := compiled[d.Group]
 		if g == nil {
 			continue
 		}
 		for _, id := range d.ClientIDs {
 			s.byClient[id] = g
+		}
+		for _, m := range d.MACs {
+			s.byMAC[m] = g
 		}
 		for _, a := range d.Addrs {
 			if ip, err := netip.ParseAddr(a); err == nil {
@@ -119,6 +141,7 @@ func BuildWith(st *store.State, rules []string) *Set {
 func (s *Set) addTargeted(st *store.State, rules []string) {
 	byAddr := map[netip.Addr][]string{}
 	byClient := map[string][]string{}
+	byMAC := map[string][]string{}
 	add := func(a string, rule string) {
 		if ip, err := netip.ParseAddr(a); err == nil {
 			ip = ip.Unmap()
@@ -154,11 +177,16 @@ func (s *Set) addTargeted(st *store.State, rules []string) {
 					for _, id := range d.ClientIDs {
 						addID(id, rest)
 					}
+					for _, m := range d.MACs {
+						if l := byMAC[m]; len(l) == 0 || l[len(l)-1] != rest {
+							byMAC[m] = append(l, rest)
+						}
+					}
 				}
 			}
 		}
 	}
-	if len(byAddr) == 0 && len(byClient) == 0 {
+	if len(byAddr) == 0 && len(byClient) == 0 && len(byMAC) == 0 {
 		return
 	}
 	// Clients with the same group and the same extra rules share a copy.
@@ -187,6 +215,9 @@ func (s *Set) addTargeted(st *store.State, rules []string) {
 	}
 	for id, extra := range byClient {
 		s.byClient[id] = with(s.byClient[id], extra)
+	}
+	for m, extra := range byMAC {
+		s.byMAC[m] = with(s.byMAC[m], extra)
 	}
 }
 
@@ -226,12 +257,38 @@ func (s *Set) Group(id string) *Group {
 	return s.byID[id]
 }
 
+// WithMACs makes the set identify devices by hardware address: mac
+// returns the hardware address at an IP address (an in-memory lookup;
+// it runs on the DNS answer path). nil turns that off.
+func (s *Set) WithMACs(mac func(netip.Addr) (string, bool)) *Set {
+	if s != nil {
+		s.mac = mac
+	}
+	return s
+}
+
 // For returns the group of a client, or nil.
 func (s *Set) For(addr netip.Addr) *Group {
-	if s == nil || len(s.byAddr) == 0 {
+	if s == nil {
 		return nil
 	}
-	return s.byAddr[addr.Unmap()]
+	addr = addr.Unmap()
+	if s.mac != nil && len(s.knownMAC) > 0 {
+		if mac, ok := s.mac(addr); ok {
+			if s.knownMAC[mac] {
+				return s.byMAC[mac]
+			}
+			// The address a device with hardware addresses was saved
+			// with now belongs to some other device.
+			if s.macAddrs[addr] {
+				return nil
+			}
+		}
+	}
+	if len(s.byAddr) == 0 {
+		return nil
+	}
+	return s.byAddr[addr]
 }
 
 // ForClient returns the group of a client that may have sent an

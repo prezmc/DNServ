@@ -1891,7 +1891,13 @@ function checkDomainCard() {
 function deviceLabel(d) { return d.name || d.hostname || (d.addrs || [])[0] || ''; }
 // deviceAddrs lists where a device is: its addresses, the ones it was
 // recently seen at with its encrypted DNS ID, and the IDs.
-function deviceAddrs(d) { return [...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []).map(i => 'ID ' + i)].join(', '); }
+function deviceAddrs(d) {
+  const macs = (d.macs || []).length ? d.macs : d.mac ? [d.mac] : [];
+  return [...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []).map(i => 'ID ' + i), ...macs.map(m => 'MAC ' + m)].join(', ');
+}
+// deviceKey is what links to a device's activity: its id when named,
+// else its hardware address or address.
+function deviceKey(d) { return d.id || d.mac || (d.addrs || [])[0]; }
 
 function deviceTable(list, opts) {
   opts = opts || {};
@@ -1899,22 +1905,22 @@ function deviceTable(list, opts) {
   return h('div', { class: 'scroll' }, h('table', {},
     h('thead', {}, h('tr', {}, h('th', {}, 'Device'), opts.groups ? h('th', {}, 'Group') : null, h('th', {}, 'Last seen'), h('th', {}, 'Queries'), h('th', {}, 'Blocked'), opts.compact ? null : h('th', {}))),
     h('tbody', {}, list.map(d => h('tr', {},
-      h('td', {}, h('div', {}, can('querylog.view') ? h('a', { href: '#/queries?client=' + encodeURIComponent(d.id || d.addrs[0]) }, deviceLabel(d)) : deviceLabel(d)),
+      h('td', {}, h('div', {}, can('querylog.view') ? h('a', { href: '#/queries?client=' + encodeURIComponent(deviceKey(d)) }, deviceLabel(d)) : deviceLabel(d)),
         deviceLabel(d) !== deviceAddrs(d) ? h('div', { class: 'muted small' }, d.name && d.hostname ? d.hostname + ' · ' : '', deviceAddrs(d)) : null),
       opts.groups ? h('td', {}, d.group && opts.groups[d.group] ? opts.groups[d.group] : h('span', { class: 'muted' }, 'Everyone')) : null,
       h('td', { class: 'nowrap' }, d.last_seen ? ago(d.last_seen) : 'not yet'),
       h('td', {}, fmtNum(d.queries)),
       h('td', {}, d.queries ? fmtNum(d.blocked) + ' (' + (100 * d.blocked / d.queries).toFixed(0) + '%)' : '—'),
       opts.compact ? null : h('td', { class: 'nowrap' },
-        can('dashboard.view') && can('querylog.view') ? h('a', { href: '#/traffic?device=' + encodeURIComponent(d.id || d.addrs[0]), class: 'link-act' }, 'Traffic map') : null,
-        manage ? h('button', { class: 'link', onclick: () => editDevice(d, opts.groupList || []) }, d.id ? 'Rename' : 'Name it') : null,
+        can('dashboard.view') && can('querylog.view') ? h('a', { href: '#/traffic?device=' + encodeURIComponent(deviceKey(d)), class: 'link-act' }, 'Traffic map') : null,
+        manage ? h('button', { class: 'link', onclick: () => editDevice(d, opts.groupList || [], opts.macs) }, d.id ? 'Rename' : 'Name it') : null,
         manage && d.id ? h('button', { class: 'link danger', onclick: async () => {
           if (!(await ask('Forget the name "' + d.name + '"?', 'Forget name'))) return;
           try { await api('DELETE', '/devices/' + d.id); route(); } catch (e) { toast(e.message, 'err'); }
         } }, 'Forget name') : null))))));
 }
 
-function editDevice(d, groups) {
+function editDevice(d, groups, macsOn) {
   // The device's own encrypted DNS addresses: they carry its ID, so its
   // group follows it on any network address (Wi-Fi with private
   // addresses, a changing lease, mobile data with allowed networks).
@@ -1933,7 +1939,14 @@ function editDevice(d, groups) {
     h('input', { id: 'dname', name: 'name', type: 'text', value: d.name || d.hostname || '', required: true, maxlength: 64, autofocus: true }),
     h('label', { for: 'daddrs' }, 'Addresses (one per line)'),
     h('textarea', { id: 'daddrs', name: 'addrs', spellcheck: 'false', class: 'short' }, (d.addrs || []).join('\n')),
-    h('p', { class: 'muted small' }, 'Give the device a fixed address in your router (a DHCP reservation) so the name stays right, or give it an encrypted DNS ID below.'),
+    macsOn || (d.macs || []).length ? [
+      h('label', { for: 'dmacs' }, 'Hardware (MAC) addresses'),
+      h('textarea', { id: 'dmacs', name: 'macs', spellcheck: 'false', class: 'short', placeholder: 'aa:bb:cc:dd:ee:ff' }, ((d.macs || []).length ? d.macs : !d.id && d.mac ? [d.mac] : []).join('\n')),
+      d.id && !(d.macs || []).length && d.mac ? h('p', { class: 'muted small' }, 'Seen now at ', h('code', {}, d.mac), '. ',
+        h('button', { type: 'button', class: 'link', onclick: () => { dlg.querySelector('#dmacs').value = d.mac; } }, 'Use it')) : null,
+      h('p', { class: 'muted small' }, 'With a hardware address the device keeps its name, group and history whatever IP address it gets. Addresses above are only used when its hardware address isn\u2019t known.',
+        (d.private_mac || (d.mac && /^.[26ae]/i.test(d.mac))) ? ' This one is a private address the device made up for your network: it stays the same unless you reset the device\u2019s network settings or turn that off.' : '')]
+      : h('p', { class: 'muted small' }, 'Give the device a fixed address in your router (a DHCP reservation) so the name stays right, give it an encrypted DNS ID below, or let DNServ tell devices apart by hardware address (on this page).'),
     h('label', { for: 'dids' }, 'Encrypted DNS ID (optional)'),
     h('input', { id: 'dids', name: 'ids', type: 'text', value: (d.client_ids || []).join(', '), placeholder: 'kids-ipad', spellcheck: 'false', autocapitalize: 'off' }),
     idHelp,
@@ -1945,6 +1958,7 @@ function editDevice(d, groups) {
       h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancel')),
   ], async (f) => {
     const body = { name: val(f, 'name').trim(), addrs: lines(val(f, 'addrs')), client_ids: val(f, 'ids').split(/[\s,]+/).filter(Boolean) };
+    if (f.elements.macs) body.macs = val(f, 'macs').split(/[\s,]+/).filter(Boolean);
     if (f.elements.group) body.group = val(f, 'group');
     if (d.id) await api('PUT', '/devices/' + d.id, body);
     else await api('POST', '/devices', body);
@@ -1961,7 +1975,8 @@ let deviceSearch = ''; // kept while you rename devices, which redraws the page
 async function devices(main) {
   page(main, 'Devices & groups', h('p', { class: 'muted' }, 'Loading…'));
   let list, gs, settingsHint = null;
-  try { [list, gs] = await Promise.all([api('GET', '/devices'), api('GET', '/groups')]); } catch (e) { return page(main, 'Devices & groups', msg('err', e.message)); }
+  let macs = null;
+  try { [list, gs, macs] = await Promise.all([api('GET', '/devices'), api('GET', '/groups'), api('GET', '/devices/macs').catch(() => null)]); } catch (e) { return page(main, 'Devices & groups', msg('err', e.message)); }
   const groups = gs.groups;
   if (!list.length && !groups.length) {
     return page(main, 'Devices & groups', h('div', { class: 'card highlight' }, h('h2', {}, 'No devices yet'), routerHelp()));
@@ -1972,7 +1987,7 @@ async function devices(main) {
   }
   const gnames = {};
   groups.forEach(g => { gnames[g.id] = g.name; });
-  const tableOpts = { groups: groups.length ? gnames : null, groupList: groups };
+  const tableOpts = { groups: groups.length ? gnames : null, groupList: groups, macs: !!(macs && macs.on) };
   const tableBox = h('div', {});
   const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
   const search = h('input', { type: 'search', class: 'dev-search', 'aria-label': 'Search devices', placeholder: 'Search by name, address or group',
@@ -1980,7 +1995,7 @@ async function devices(main) {
   const draw = () => {
     deviceSearch = search.value;
     const q = search.value.trim();
-    const shown = q ? list.map(d => ({ d, s: fuzzyFind(q, [d.name, d.hostname, ...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []), d.group && gnames[d.group], d.id ? null : 'unnamed']) }))
+    const shown = q ? list.map(d => ({ d, s: fuzzyFind(q, [d.name, d.hostname, ...(d.addrs || []), ...(d.seen_addrs || []), ...(d.client_ids || []), ...(d.macs || []), d.mac, d.group && gnames[d.group], d.id ? null : 'unnamed']) }))
       .filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.d) : list;
     count.textContent = q ? shown.length + ' of ' + plural(list.length, 'device', 'devices') : plural(list.length, 'device', 'devices');
     tableBox.replaceChildren(shown.length ? deviceTable(shown, tableOpts)
@@ -1993,8 +2008,69 @@ async function devices(main) {
     h('p', { class: 'muted' }, 'Every device that has used DNServ since it started, most recent first.'),
     settingsHint,
     h('div', { class: 'card' }, h('div', { class: 'row spread dev-search-row' }, search, count), tableBox),
-    groupsCard(groups, list, gs));
+    groupsCard(groups, list, gs),
+    macs ? macCard(macs, list) : null);
   if (deviceSearch) search.focus();
+}
+
+// MAC_SNIPPET adds the hardware address helper by hand, for servers
+// without the updater (which otherwise starts it).
+const MAC_SNIPPET = `  # Lets DNServ tell devices apart by hardware (MAC) address.
+  dnserv-neighbors:
+    image: ghcr.io/prezmc/dnserv:stable
+    container_name: dnserv-neighbors
+    restart: unless-stopped
+    command: ["-neighbors"]
+    network_mode: host     # to read this server's neighbor (ARP) table
+    user: "0:0"            # owner of the shared volume; no capabilities
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    volumes:
+      - dnserv-updater:/run/dnserv-updater`;
+
+// macCard turns identifying devices by hardware address on or off, and
+// shows the helper on each server.
+function macCard(m, list) {
+  const admin = isAdmin();
+  const set = async (on) => {
+    try {
+      await api('PATCH', '/settings', { device_macs: on });
+      toast(on ? 'Turned on. Each server starts its helper within a minute.' : 'Turned off. Devices are told apart by IP address again; saved hardware addresses are kept.');
+      setTimeout(route, on ? 4000 : 0);
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  const servers = m.servers || [];
+  const anyManual = servers.some(s => !s.unreachable && !s.running && s.note);
+  const unlinked = list.filter(d => d.id && !(d.macs || []).length && d.mac);
+  const link = async () => {
+    let n = 0;
+    for (const d of unlinked) {
+      try { await api('PUT', '/devices/' + d.id, { name: d.name, addrs: d.addrs || [], macs: [d.mac] }); n++; } catch (e) { toast(d.name + ': ' + e.message, 'err'); }
+    }
+    if (n) toast(plural(n, 'device', 'devices') + ' now known by hardware address.');
+    route();
+  };
+  return h('div', { class: 'card', id: 'macs' },
+    h('h2', {}, 'Tell devices apart by hardware address ', h('span', { class: 'pill ' + (m.on ? 'ok' : '') }, m.on ? 'On' : 'Off')),
+    h('p', { class: 'muted' }, 'DNServ normally knows a device by its IP address, so when your router gives a device a new one, its name, group and history stay with the old address. ',
+      'Turned on, a small helper next to DNServ on each server reads the server\u2019s neighbor (ARP) table, and devices are known by their hardware (MAC) address instead. ',
+      'It only sees devices on the same network as the server: ones behind another router keep using their IP address. Phones and laptops use a private hardware address for each Wi-Fi network, which stays the same for your network.'),
+    m.on ? h('ul', { class: 'plain' }, servers.map(s => h('li', {}, h('b', {}, s.server), ': ',
+      s.unreachable ? h('span', { class: 'muted' }, 'not reachable')
+        : s.running ? [h('span', { class: 'badge ok' }, 'Helper running'), ' ', h('span', { class: 'muted small' }, plural(s.entries, 'address', 'addresses') + ' known')]
+          : [h('span', { class: 'badge warn' }, 'Helper not running'), ' ', h('span', { class: 'muted small' }, s.note || (s.helper ? 'Starting\u2026' : 'Waiting for the updater to start it\u2026'))]))) : null,
+    m.on && anyManual ? h('details', { class: 'mt-s', open: true }, h('summary', {}, 'Add the helper by hand'),
+      h('p', { class: 'muted small' }, 'Add this to the services in that server\u2019s docker-compose.yml, then run ', h('code', {}, 'docker compose up -d'), '. It has no privileges and opens no ports; it only shares the table with DNServ through the volume DNServ already has.'),
+      h('pre', { class: 'code small' }, MAC_SNIPPET),
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: (ev) => navigator.clipboard.writeText(MAC_SNIPPET).then(() => { ev.target.textContent = 'Copied'; }) }, 'Copy'))) : null,
+    m.on && unlinked.length && can('devices.manage') ? h('p', {}, plural(unlinked.length, 'named device has', 'named devices have') + ' no hardware address saved yet. ',
+      h('button', { type: 'button', class: 'link', onclick: link }, 'Save the one each has now')) : null,
+    admin ? h('div', { class: 'actions' }, m.on ? h('button', { type: 'button', onclick: () => set(false) }, 'Turn off')
+      : h('button', { type: 'button', class: 'primary', onclick: () => set(true) }, 'Turn on'))
+      : h('p', { class: 'muted small' }, 'Only an admin can turn this on or off.'));
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

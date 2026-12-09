@@ -86,12 +86,15 @@ func (a *API) analyticsSlow(w http.ResponseWriter, r *http.Request, p *Principal
 	q := analytics.Query{Kind: analytics.KindSlow, From: time.Unix(from, 0), To: time.Unix(to, 0),
 		Node: v.Get("node"), Upstream: v.Get("server"), MinMs: minMs, Limit: analytics.MaxSlowRows}
 	if c := v.Get("client"); c != "" {
-		addrs, err := a.clientAddrs(c)
+		addrs, macs, err := a.clientKeys(c)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		q.Clients = addrs
+		q.Clients, q.MACs = addrs, macs
+		if len(addrs) == 0 && len(macs) == 0 {
+			q.Clients = []string{"-"}
+		}
 	}
 	res, nodes, ok := a.askOrFail(w, r, q)
 	if !ok {

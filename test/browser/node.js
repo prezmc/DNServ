@@ -77,7 +77,10 @@ async function startNodeOnce() {
     'filtering:', '  lists: []', '',
   ].join('\n'));
   const log = [];
-  const proc = spawn(bin, ['-config', cfg], { env: { ...process.env, DNSERV_HTTPS: 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  // Where the hardware address helper would write the neighbor table.
+  const sockDir = path.join(dir, 'updater');
+  fs.mkdirSync(sockDir);
+  const proc = spawn(bin, ['-config', cfg], { env: { ...process.env, DNSERV_HTTPS: 'off', DNSERV_UPDATER_SOCKET: path.join(sockDir, 'updater.sock') }, stdio: ['ignore', 'pipe', 'pipe'] });
   const onData = (d) => log.push(d.toString());
   proc.stdout.on('data', onData); proc.stderr.on('data', onData);
   let exited = false;
@@ -87,6 +90,12 @@ async function startNodeOnce() {
     listURL: 'http://127.0.0.1:' + lists.address().port + '/list.txt',
     kidsListURL: 'http://127.0.0.1:' + lists.address().port + '/kids.txt',
     upstream: up, log,
+    // neighbors stands in for the hardware address helper: [{ip, mac}].
+    neighbors(entries) {
+      const f = path.join(sockDir, 'neighbors.json');
+      fs.writeFileSync(f + '.tmp', JSON.stringify({ updated: new Date().toISOString(), entries }));
+      fs.renameSync(f + '.tmp', f);
+    },
     async setupCode() {
       for (let i = 0; i < 100; i++) {
         const m = [...log.join('').matchAll(/setup_code=([A-Z0-9-]+)/g)];

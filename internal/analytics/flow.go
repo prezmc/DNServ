@@ -93,7 +93,7 @@ func (s *Store) flow(ctx context.Context, q *Query, res *Result) error {
 		res.Flows = []Flow{f}
 		return nil
 	}
-	raw := strings.Contains(src, "FROM queries")
+	raw := strings.Contains(src, "t / 1000000 AS sec")
 	// One device (or a few): only their lookups.
 	w, args := where(q, args)
 	src += w
@@ -177,17 +177,12 @@ func (s *Store) flow(ctx context.Context, q *Query, res *Result) error {
 	// The hourly upstream totals aren't kept per device, so a device's
 	// view reads its individual queries (as far back as they are kept;
 	// older answers show as "Upstream").
-	if days, _ := s.Retention(); raw || (len(q.Clients) > 0 && days > 0) {
-		upQuery = `SELECT name, upstream, COUNT(*) FROM queries WHERE t >= ? AND t < ? AND result = ? AND upstream IS NOT NULL`
+	if days, _ := s.Retention(); raw || ((len(q.Clients) > 0 || len(q.MACs) > 0) && days > 0) {
+		upQuery = `SELECT name, upstream, COUNT(*) FROM ` + queriesFrom(q) + ` WHERE t >= ? AND t < ? AND result = ? AND upstream IS NOT NULL`
 		upArgs = []any{q.From.UnixMicro(), q.To.UnixMicro(), codeAnswered}
-		if len(q.Clients) > 0 {
-			upQuery += ` AND client IN (` + placeholders(len(q.Clients)) + `)`
-			for _, c := range q.Clients {
-				upArgs = append(upArgs, c)
-			}
-		}
+		upQuery, upArgs = andClients(q, upQuery, upArgs)
 		upQuery += ` GROUP BY name, upstream`
-	} else if len(q.Clients) > 0 {
+	} else if len(q.Clients) > 0 || len(q.MACs) > 0 {
 		upQuery = "" // no per-device record of which server answered
 	}
 	if upQuery != "" {

@@ -258,3 +258,80 @@ func TestDockerSelfUpdate(t *testing.T) {
 		t.Fatal("setup left the old updater")
 	}
 }
+
+// The updater starts the hardware address helper on DNServ's image, with
+// nothing but the host network and the shared volume, still finds DNServ
+// with the helper on the volume, moves the helper to DNServ's new image,
+// and removes it when told.
+func TestDockerNeighbors(t *testing.T) {
+	if _, err := os.Stat("/var/run/docker.sock"); err != nil {
+		t.Skip("no Docker")
+	}
+	cleanup := func() {
+		for _, c := range []string{"nbtest", "nbtest-self", "nbtest-neighbors"} {
+			exec.Command("docker", "rm", "-f", c).Run()
+		}
+		exec.Command("docker", "volume", "rm", "nbtest-sock").Run()
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	build := func(tag, rev string) {
+		dir := t.TempDir()
+		// Any arguments (such as -neighbors) are ignored; it just runs.
+		df := "FROM alpine:3.22\nLABEL org.opencontainers.image.revision=" + rev + "\nENTRYPOINT [\"sh\",\"-c\",\"trap 'exit 0' TERM; sleep 3600 & wait\",\"x\"]\n"
+		if err := os.WriteFile(dir+"/Dockerfile", []byte(df), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sh(t, "docker", "build", "-q", "-t", tag, dir)
+	}
+	build("nbtest:v1", r1)
+	sh(t, "docker", "run", "-d", "--name", "nbtest", "-v", "nbtest-sock:"+SocketDir, "nbtest:v1")
+	self := sh(t, "docker", "run", "-d", "--name", "nbtest-self", "-v", "nbtest-sock:"+SocketDir, "alpine:3.22", "sleep", "3600")
+	d := NewDocker("/var/run/docker.sock")
+	s := &Sidecar{Docker: d, Self: self, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	ctx := context.Background()
+
+	st, err := s.SetNeighbors(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Container != "nbtest-neighbors" || !st.Managed {
+		t.Fatalf("helper = %+v", st)
+	}
+	f := `{{.HostConfig.NetworkMode}} {{.HostConfig.CapDrop}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}} {{.Config.Cmd}} {{.Config.User}} {{range .Mounts}}{{.Name}}:{{.Destination}},{{end}} {{.State.Running}}`
+	got := sh(t, "docker", "inspect", "-f", f, "nbtest-neighbors")
+	if want := "host [ALL] true [no-new-privileges:true] [-neighbors] 0:0 nbtest-sock:" + SocketDir + ", true"; got != want {
+		t.Fatalf("helper settings\n got %q\nwant %q", got, want)
+	}
+	// Asking again changes nothing.
+	if st, err := s.SetNeighbors(ctx, true); err != nil || st.Container != "nbtest-neighbors" {
+		t.Fatalf("again: %+v %v", st, err)
+	}
+	// DNServ is still the one container to update.
+	if tg, err := s.findTarget(ctx); err != nil || tg.Name != "nbtest" {
+		t.Fatalf("target with the helper on the volume: %v %v", tg, err)
+	}
+	if ss := s.Status(ctx); !ss.Neighbors || ss.Helper == nil || ss.Helper.Container != "nbtest-neighbors" {
+		t.Fatalf("status = %+v", ss)
+	}
+
+	// DNServ moves to a new image; the helper follows.
+	build("nbtest:v1", r2)
+	sh(t, "docker", "rm", "-f", "nbtest")
+	sh(t, "docker", "run", "-d", "--name", "nbtest", "-v", "nbtest-sock:"+SocketDir, "nbtest:v1")
+	s.refreshNeighbors(ctx)
+	lf := `{{index .Config.Labels "org.opencontainers.image.revision"}} {{.HostConfig.NetworkMode}} {{.State.Running}}`
+	if got := sh(t, "docker", "inspect", "-f", lf, "nbtest-neighbors"); got != r2+" host true" {
+		t.Fatalf("after DNServ's update the helper is %q", got)
+	}
+	if n := sh(t, "docker", "ps", "-a", "-q", "--filter", "name=nbtest-neighbors-old"); n != "" {
+		t.Fatal("old helper left behind")
+	}
+
+	if st, err := s.SetNeighbors(ctx, false); err != nil || st.Container != "" {
+		t.Fatalf("off: %+v %v", st, err)
+	}
+	if n := sh(t, "docker", "ps", "-a", "-q", "--filter", "name=nbtest-neighbors"); n != "" {
+		t.Fatal("helper not removed")
+	}
+}

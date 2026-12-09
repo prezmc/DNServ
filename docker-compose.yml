@@ -47,6 +47,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - dnserv-updater:/run/dnserv-updater
 
+  # Optional: devices by hardware (MAC) address (Devices & groups page).
+  # Turning it on there makes the updater above start a small helper,
+  # dnserv-neighbors, on this server's network with no privileges. Without
+  # the updater, add the helper yourself: see docs/devices.md.
+
 volumes:
   dnserv-data:
     name: ${DNSERV_VOLUME:-}   # empty: the usual name; set in .env to keep using an existing volume

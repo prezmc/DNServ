@@ -26,6 +26,7 @@ import (
 	"github.com/prezmc/dnserv/internal/config"
 	"github.com/prezmc/dnserv/internal/filter"
 	"github.com/prezmc/dnserv/internal/geo"
+	"github.com/prezmc/dnserv/internal/neighbors"
 	"github.com/prezmc/dnserv/internal/querylog"
 	"github.com/prezmc/dnserv/internal/store"
 	"github.com/prezmc/dnserv/internal/threat"
@@ -76,6 +77,12 @@ type API struct {
 	// HTTPSStatus reports dashboard HTTPS on this node and the others
 	// (nil: none, as in tests).
 	HTTPSStatus func(ctx context.Context) []NodeHTTPS
+	// Neighbors is this server's copy of the host's neighbor table, from
+	// the hardware address helper (nil: unavailable, as in tests).
+	Neighbors *neighbors.Table
+	// MACStatus reports the hardware address helper on this server and
+	// the others (nil: unavailable).
+	MACStatus func(ctx context.Context) []NodeMACs
 	// LookupName asks the router for a device's name ("" if unknown).
 	LookupName func(ctx context.Context, a netip.Addr) string
 
@@ -223,6 +230,7 @@ func (a *API) Handler() http.Handler {
 	m.HandleFunc("POST /api/v1/cache/clear", a.authed(store.PermLists, a.clearCache))
 	m.HandleFunc("POST /api/v1/analytics/clear", a.authed(store.PermUsers, a.clearHistory))
 	a.routesHTTPS(m)
+	a.routesMACs(m)
 	m.HandleFunc("GET /api/v1/domains/check", a.authed(store.PermDashboard, a.checkDomain))
 
 	// Devices and recent queries.

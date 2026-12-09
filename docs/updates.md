@@ -48,6 +48,8 @@ When you press **Install update**:
    then steps aside; if the new one doesn't run, the old one carries on.
    So the updater never falls behind, and container dashboards don't show
    it as having an update. An updater pinned to one digest is left alone.
+   The hardware address helper ([devices.md](devices.md)), if it runs,
+   is moved to DNServ's new image first.
 
 Each server's DNS is down for a few seconds while it restarts. With two
 servers, devices use the other one meanwhile. In the lab test (two servers
