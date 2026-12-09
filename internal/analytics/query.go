@@ -215,6 +215,9 @@ type Result struct {
 
 	// Slow only: lookup totals (the slowest are in Entries).
 	SlowTotals *SlowTotals `json:"slow_totals,omitempty"`
+	// Slow only: each node's load, upstream and cache figures, for the
+	// likely cause.
+	Causes []SlowCause `json:"causes,omitempty"`
 }
 
 // Validate fills defaults and checks a query.
@@ -690,6 +693,7 @@ func Merge(q Query, parts []*Result) *Result {
 		}
 		out.Entries = append(out.Entries, p.Entries...)
 		out.Flows = append(out.Flows, p.Flows...)
+		out.Causes = append(out.Causes, p.Causes...)
 		for _, f := range p.Flags {
 			if cur, ok := flags[f.Name]; !ok || f.Score > cur.Score {
 				flags[f.Name] = f

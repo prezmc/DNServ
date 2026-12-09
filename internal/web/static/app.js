@@ -3964,6 +3964,21 @@ async function cacheReport(box, range, multi) {
 // MISS_COLORS match the cache report's strip.
 const MISS_COLORS = { first: 'var(--s-4)', short: 'var(--s-blocked)', expired: 'var(--s-allowed)', early: 'var(--warn)', failed: 'var(--bad)', unknown: 'var(--muted)' };
 
+// causeList shows what was checked for a slow spell: the likely causes
+// first, then what looked normal.
+function causeList(findings) {
+  if (!findings.length) return null;
+  const LEVELS = { likely: ['Likely', 'bad'], possible: ['Possible', 'warn'], fine: ['Normal', 'ok'], unknown: ['Unknown', ''] };
+  const item = (f) => h('li', {}, h('span', { class: 'badge ' + LEVELS[f.level][1] }, LEVELS[f.level][0]), ' ', h('b', {}, f.title),
+    f.detail ? h('div', { class: 'small muted' }, f.detail) : null);
+  const top = findings.filter(f => f.level === 'likely' || f.level === 'possible'), rest = findings.filter(f => !top.includes(f));
+  return h('div', { class: 'causes' },
+    h('h3', {}, 'Likely cause'),
+    top.length ? h('ul', { class: 'plain anomalies' }, top.map(item)) : h('p', { class: 'muted' }, 'Nothing stood out: upstream servers, the network and the machine all looked normal for that time.'),
+    rest.length ? h('details', { class: 'small', open: !top.length }, h('summary', {}, 'Also checked (', rest.length, ')'), h('ul', { class: 'plain anomalies' }, rest.map(item))) : null,
+    h('p', { class: 'muted small' }, 'Compared with the 7 days before, from each server’s upstream timings, cache answer times and machine load (sampled once a minute).'));
+}
+
 // slowDialog lists the lookups behind a "Slow lookups" or "Upstream server
 // slow" warning: what was slow, which devices asked, and why the cache
 // couldn't answer.
@@ -4009,6 +4024,7 @@ async function slowDialog(a, step, multi) {
         : h('p', {}, h('b', {}, fmtNum(r.slow)), ' of ', plural(r.lookups, 'lookup', 'lookups'), a.server ? ' it answered' : ' that went upstream', ' took ', pick, ' or more',
           r.lookups ? [' (average lookup ', fmtMs(r.avg_ms), ')'] : null, '.',
           r.slow > total ? h('span', { class: 'muted' }, ' The slowest ', fmtNum(total), ' are below.') : null),
+      causeList(r.findings || []),
       total ? [
         h('h3', {}, 'Why the cache couldn’t answer'),
         strip,

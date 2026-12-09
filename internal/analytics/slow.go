@@ -31,6 +31,11 @@ type SlowTotals struct {
 
 // slowLookups lists the slowest lookups in the period, with their miss reasons.
 func (s *Store) slowLookups(ctx context.Context, q *Query, res *Result) error {
+	cause, err := s.slowCause(ctx, q)
+	if err != nil {
+		return err
+	}
+	res.Causes = []SlowCause{*cause}
 	if days, _ := s.Retention(); days == 0 {
 		return nil
 	}
@@ -51,7 +56,7 @@ func (s *Store) slowLookups(ctx context.Context, q *Query, res *Result) error {
 		}
 	}
 	tot := &SlowTotals{}
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(ms), 0), COALESCE(SUM(ms >= ?), 0) FROM queries`+w,
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(ms), 0), COALESCE(SUM(ms >= ?), 0) FROM queries`+w,
 		append([]any{q.MinMs}, args...)...).Scan(&tot.Lookups, &tot.MsSum, &tot.Slow)
 	if err != nil {
 		return err

@@ -131,6 +131,7 @@ func (a *API) analyticsSlow(w http.ResponseWriter, r *http.Request, p *Principal
 		"rows": orEmpty(res.Entries), "device_names": l.names,
 		"reasons": reasons.list(10), "devices": devices.list(10), "domains": domains.list(10), "upstreams": upstreams.list(10),
 		"detail": res.Detail, "nodes": nodes,
+		"findings": orEmpty(analytics.Diagnose(res.Causes, q.Node, q.Upstream)), "causes": orEmpty(res.Causes),
 		"cache": map[string]any{
 			"enabled": c.Enabled, "max_entries": c.MaxEntries, "prefetch": c.Prefetch, "persist": c.Persist,
 			"min_ttl": int64(c.MinTTL / time.Second), "max_ttl": int64(c.MaxTTL / time.Second),
