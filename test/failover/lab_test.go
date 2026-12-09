@@ -415,11 +415,12 @@ func (l *lab) bootstrap(name string) *node {
 	return n
 }
 
-// joinCode makes a join code on node via.
+// joinCode makes a join code on node via. It needs a person signed in:
+// API tokens can't make join codes.
 func (l *lab) joinCode(via string) string {
 	l.t.Helper()
 	var out struct{ Code string }
-	if _, err := l.api(via).do("POST", "/api/v1/cluster/join-codes", map[string]string{"host": ""}, &out); err != nil {
+	if _, err := l.session(via).do("POST", "/api/v1/cluster/join-codes", map[string]string{"host": ""}, &out); err != nil {
 		l.t.Fatal(err)
 	}
 	return out.Code
