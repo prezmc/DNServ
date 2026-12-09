@@ -20,6 +20,7 @@ const (
 	KindPerf    = "perf"    // response times, upstream health
 	KindFlow    = "flow"    // the traffic map
 	KindReach   = "reach"   // which devices reached given domains, and when
+	KindSlow    = "slow"    // the slowest lookups in a period, and why they missed the cache
 )
 
 // Top list kinds.
@@ -69,6 +70,13 @@ type Query struct {
 	// Country limits to domains whose answers pointed to this country
 	// (a two-letter code; needs location data).
 	Country string `json:"country,omitempty"`
+	// Node (slow) limits to one server, by name; other nodes answer
+	// nothing.
+	Node string `json:"node,omitempty"`
+	// Upstream (slow) limits to lookups this upstream server answered.
+	Upstream string `json:"upstream,omitempty"`
+	// MinMs (slow) is how long a lookup must have taken to be listed.
+	MinMs float64 `json:"min_ms,omitempty"`
 }
 
 // MaxNames is how many domains one reach query may name.
@@ -153,6 +161,15 @@ type Entry struct {
 	// Country is where the first answer address is (filled in by the API
 	// with location data on).
 	Country string `json:"country,omitempty"`
+	// TTL is the cache time the answer came with (slow).
+	TTL *int64 `json:"ttl,omitempty"`
+	// Miss (slow) is why it wasn't answered from the cache (one of the
+	// Miss* reasons). PrevAgo and PrevTTL describe the same name's last
+	// lookup on that server before it: how many seconds earlier, and the
+	// cache time its answer came with.
+	Miss    string `json:"miss,omitempty"`
+	PrevAgo int64  `json:"prev_ago,omitempty"`
+	PrevTTL *int64 `json:"prev_ttl,omitempty"`
 }
 
 // Answer is one distinct answer a domain got.
@@ -195,6 +212,9 @@ type Result struct {
 
 	// Beacons only: repeating lookups.
 	Beacons []Beacon `json:"beacons,omitempty"`
+
+	// Slow only: lookup totals (the slowest are in Entries).
+	SlowTotals *SlowTotals `json:"slow_totals,omitempty"`
 }
 
 // Validate fills defaults and checks a query.
@@ -226,6 +246,10 @@ func (q *Query) Validate() error {
 	}
 	switch q.Kind {
 	case KindSummary, KindSearch, KindFlow, KindCache, KindBeacons:
+	case KindSlow:
+		if err := validSlow(q); err != nil {
+			return err
+		}
 	case KindPerf:
 		if q.Baseline < 0 || q.Baseline > 30*86400 {
 			return fmt.Errorf("%w: baseline must be at most 30 days", ErrBadQuery)
@@ -322,6 +346,8 @@ func (s *Store) Run(ctx context.Context, q Query) (*Result, error) {
 		err = s.cacheMiss(ctx, &q, res)
 	case KindBeacons:
 		err = s.beacons(ctx, &q, res)
+	case KindSlow:
+		err = s.slowLookups(ctx, &q, res)
 	}
 	if err != nil {
 		return nil, err
@@ -691,6 +717,9 @@ func Merge(q Query, parts []*Result) *Result {
 	if q.Kind == KindBeacons {
 		out.Beacons = mergeBeacons(parts)
 	}
+	if q.Kind == KindSlow {
+		out.SlowTotals = mergeSlowTotals(parts)
+	}
 	for _, pt := range series {
 		out.Series = append(out.Series, *pt)
 	}
@@ -722,6 +751,14 @@ func Merge(q Query, parts []*Result) *Result {
 		out.Rows = out.Rows[:q.Limit]
 	}
 	slices.SortStableFunc(out.Entries, func(a, b Entry) int {
+		if q.Kind == KindSlow { // slowest first
+			switch {
+			case a.Ms > b.Ms:
+				return -1
+			case a.Ms < b.Ms:
+				return 1
+			}
+		}
 		switch {
 		case a.T > b.T:
 			return -1
