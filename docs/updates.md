@@ -42,6 +42,12 @@ When you press **Install update**:
 4. The next server only starts once this one answers DNS again on the new
    version. If a server fails to update, the rollout stops there and the
    remaining servers are left alone.
+5. After a successful update, each updater moves itself to the same image
+   as the DNServ it looks after (same version, same channel), keeping its
+   own settings. It starts its replacement, checks it keeps running, and
+   then steps aside; if the new one doesn't run, the old one carries on.
+   So the updater never falls behind, and container dashboards don't show
+   it as having an update. An updater pinned to one digest is left alone.
 
 Each server's DNS is down for a few seconds while it restarts. With two
 servers, devices use the other one meanwhile. In the lab test (two servers
@@ -93,7 +99,8 @@ can be:
   network can reach it.
 - It looks after **one container**: the other container that mounts that
   volume (or the one named in `DNSERV_UPDATER_TARGET`).
-- It only ever pulls the image that container was created from. Nothing
+- It only ever pulls the image that container was created from (and
+  moves itself to that same image after an update). Nothing
   DNServ sends can make it run a different image, change settings, or touch
   other containers. All it can be asked is "update now" and "how are you".
 - An image pinned to one digest (`image: ghcr.io/prezmc/dnserv@sha256:…`)
@@ -128,8 +135,14 @@ It finds the DNServ container on that server, starts the updater container
 next to it (named after it, e.g. `dnserv-updater`), and restarts DNServ
 with the same settings plus the volume they share. DNS on that server stops
 for a few seconds, so in a cluster do one server at a time. Your compose
-file and `.env` aren't changed. Running it again does nothing harmful. With
+file and `.env` aren't changed. Running it again does nothing harmful: if
+the updater is already there, it only brings it onto DNServ's image. With
 more than one DNServ container on a server, add `-target NAME`.
+
+Updaters from before December 2026 never updated themselves. The Updates
+page marks them **Updater is out of date**. Running the line above once on
+that server (or recreating the updater from a container dashboard) brings
+it up to date, and from then on it keeps itself current.
 
 Later, if you run `docker compose up -d` with an old compose file and it
 recreates DNServ, the connection to the updater is lost: run the line

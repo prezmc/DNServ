@@ -314,6 +314,13 @@ dialog {
   width: min(520px, calc(100% - 2rem)); padding: 1.25rem;
 }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
+.dlg-head {
+  position: sticky; top: -1.25rem; z-index: 2; display: flex; align-items: flex-start; gap: .75rem;
+  margin: -1.25rem -1.25rem .75rem; padding: 1.25rem 1.25rem .5rem; background: var(--panel);
+}
+.dlg-head h2 { flex: 1; margin: 0; min-width: 0; }
+.dlg-x { flex: none; width: 2rem; height: 2rem; padding: 0; border-radius: 50%; font-size: 1.3rem; line-height: 1; background: transparent; border-color: transparent; color: var(--muted); }
+.dlg-x:hover, .dlg-x:focus-visible { color: var(--text); background: var(--code); }
 .mt { margin-top: 1.25rem; }
 .mt-s { margin-top: .5rem; }
 textarea.short { min-height: 4.5rem; }

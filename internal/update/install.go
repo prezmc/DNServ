@@ -47,10 +47,14 @@ func (c ContainerSummary) Name() string {
 	return strings.TrimPrefix(c.Names[0], "/")
 }
 
-// Containers lists the running containers.
-func (d *Docker) Containers(ctx context.Context) ([]ContainerSummary, error) {
+// Containers lists the running containers, or with all, every one.
+func (d *Docker) Containers(ctx context.Context, all bool) ([]ContainerSummary, error) {
 	var out []ContainerSummary
-	err := d.do(ctx, "GET", "/containers/json", url.Values{}, nil, &out)
+	q := url.Values{}
+	if all {
+		q.Set("all", "1")
+	}
+	err := d.do(ctx, "GET", "/containers/json", q, nil, &out)
 	return out, err
 }
 
@@ -73,7 +77,7 @@ func InstallUpdater(ctx context.Context, d *Docker, target string, out io.Writer
 		if self == "" {
 			self = "-"
 		}
-		list, err := d.Containers(ctx)
+		list, err := d.Containers(ctx, false)
 		if err != nil {
 			return err
 		}
@@ -141,10 +145,8 @@ func InstallUpdater(ctx context.Context, d *Docker, target string, out io.Writer
 func ensureUpdater(ctx context.Context, d *Docker, c *Container, vol, ref string, out io.Writer) error {
 	name := c.Name + "-updater"
 	if u, err := d.Inspect(ctx, name); err == nil {
-		if !u.State.Running {
-			if err := d.Start(ctx, u.ID); err != nil {
-				return err
-			}
+		if err := refreshUpdater(ctx, d, u, ref, out); err != nil {
+			return err
 		}
 		fmt.Fprintf(out, "Updater container %s is running.\n", name)
 		return nil
@@ -187,5 +189,63 @@ func ensureUpdater(ctx context.Context, d *Docker, c *Container, vol, ref string
 	}
 	// Give it a moment to open its socket.
 	time.Sleep(2 * time.Second)
+	return nil
+}
+
+// refreshUpdater brings an existing updater onto ref's newest image
+// (DNServ's own image and channel), keeping its settings, and starts it.
+// Updaters from before they kept themselves up to date only change this
+// way, once.
+func refreshUpdater(ctx context.Context, d *Docker, u *Container, ref string, out io.Writer) error {
+	start := func() error {
+		if u.State.Running {
+			return nil
+		}
+		return d.Start(ctx, u.ID)
+	}
+	if strings.Contains(u.Config.Image, "@") || strings.Contains(ref, "@") || !isDNServImage(ref) {
+		return start() // pinned: left as it is
+	}
+	if err := d.Pull(ctx, ref); err != nil {
+		return fmt.Errorf("couldn't download %s: %w", ref, err)
+	}
+	img, err := d.InspectImage(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if img.ID == u.Image && u.Config.Image == ref {
+		return start()
+	}
+	base, err := d.InspectImage(ctx, u.Image)
+	if err != nil {
+		base = img
+	}
+	body, err := recreateBody(u, base, ref, img.ID, ref, "")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Updating updater container %s to %s...\n", u.Name, ref)
+	parked := fmt.Sprintf("%s-old-%d", u.Name, time.Now().Unix())
+	if err := d.Stop(ctx, u.ID, 10*time.Second); err != nil {
+		return err
+	}
+	if err := d.Rename(ctx, u.ID, parked); err != nil {
+		_ = d.Start(ctx, u.ID)
+		return err
+	}
+	id, err := d.Create(ctx, u.Name, body)
+	if err == nil {
+		if err = d.Start(ctx, id); err != nil {
+			_ = d.ForceRemove(ctx, id)
+		}
+	}
+	if err != nil {
+		_ = d.Rename(ctx, u.ID, u.Name)
+		_ = d.Start(ctx, u.ID)
+		return fmt.Errorf("couldn't start the new updater, so the old one runs again: %w", err)
+	}
+	_ = d.Remove(ctx, u.ID)
+	_ = d.RemoveImage(ctx, u.Image)
+	time.Sleep(2 * time.Second) // let it open its socket
 	return nil
 }
