@@ -585,6 +585,38 @@ step('a group uses its own blocklists and targeted custom rules', async () => {
   }
 });
 
+step('custom rules read as a list of what is blocked and allowed', async () => {
+  const before = (await api('GET', '/settings')).effective.Filtering.Rules || [];
+  await api('PATCH', '/settings', { rules: before.concat(['||readable.test^$important', '@@||readable.test^']) });
+  await go('rules');
+  const card = page.locator('.card', { has: page.getByRole('heading', { name: /^Custom rules/ }) });
+  await card.getByRole('button', { name: 'List', exact: true }).click();
+  // The targeted rule from the group step shows who it's for.
+  await card.locator('.rules-sect.block li', { hasText: 'homework-free.test' }).getByText('Only for Kids').waitFor();
+  // An allow rule beats a block rule, and the list says so.
+  const blocked = card.locator('.rules-sect.block li', { hasText: 'readable.test' });
+  await blocked.getByText('Important', { exact: true }).waitFor();
+  await blocked.getByText(/Never blocks: your allow rule for readable.test wins/).waitFor();
+  // Add one from the list, flip it to allowed, remove the old allow rule, and save.
+  await card.getByLabel('Domain to add').fill('https://added.test/path');
+  await card.getByRole('button', { name: 'Add', exact: true }).click();
+  const added = card.locator('.rules-sect.block li', { hasText: 'added.test' });
+  await added.getByRole('button', { name: 'Allow instead' }).click();
+  await card.locator('.rules-sect.allow li', { hasText: 'added.test' }).waitFor();
+  await card.getByRole('button', { name: 'Remove @@||readable.test^' }).click();
+  assert.equal(await blocked.getByText(/Never blocks/).count(), 0);
+  // The text view holds the same rules.
+  await card.getByRole('button', { name: 'Text', exact: true }).click();
+  assert.match(await card.locator('textarea[name=rules]').inputValue(), /^@@\|\|added\.test\^$/m);
+  await card.getByRole('button', { name: 'Save' }).click();
+  await until('the saved rules', async () => {
+    const r = (await api('GET', '/settings')).effective.Filtering.Rules;
+    return r.includes('@@||added.test^') && !r.includes('@@||readable.test^');
+  });
+  await card.getByRole('button', { name: 'List', exact: true }).click(); // leave the default view for later steps
+  await api('PATCH', '/settings', { rules: before });
+});
+
 step('performance shows how full the cache is, and the size can change', async () => {
   await go('performance');
   const card = page.locator('.card', { has: page.getByRole('heading', { name: 'How full the cache is' }) });

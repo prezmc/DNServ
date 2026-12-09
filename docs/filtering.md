@@ -16,6 +16,17 @@
 | `\|\|tiktok.com^$client=Kids` | custom rules only: just for the devices in the Kids group (see [Groups](#device-groups)) |
 
 Custom rules beat lists. At the same level, an allow rule beats a block.
+`$important` is accepted so AdGuard Home rules can be pasted in, but it
+changes nothing: custom rules already beat every list, and an allow rule
+beats a block rule even if the block rule is marked important.
+
+**Filtering → Custom rules** shows the rules as a list by default: blocked
+and allowed in their own columns, each with what it covers in plain words
+("and all its subdomains"), who it's for, and an *Important* tag. A block
+rule that an allow rule overrides says so, as does a `$client` name that no
+group or device has. Rules can be added, switched between block and allow,
+or removed from the list; **Text** shows the raw rules for editing, and
+**Save** applies either way. *Which rule wins* explains the order.
 
 Answers are checked too, as in AdGuard Home. A name that is an alias
 (CNAME) for a blocked name is blocked, and so is an answer whose IPv4
