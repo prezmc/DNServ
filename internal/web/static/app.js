@@ -2340,6 +2340,234 @@ function servicePicker(selected, label, collapsed) {
   return det;
 }
 
+// describeRule reads one custom rule (AdGuard style) for the readable
+// rules view. It mirrors internal/filter's parser closely enough to say
+// what a rule does; the server still checks every rule when it's saved.
+function describeRule(line) {
+  const r = { line, allow: false, important: false, clients: [], except: [], bad: false, kind: 'other', target: line, others: [] };
+  let s = line.trim();
+  if (s.startsWith('@@')) { r.allow = true; s = s.slice(2); }
+  const isRe = (x) => x.length > 2 && x[0] === '/' && x[x.length - 1] === '/';
+  const i = s.lastIndexOf('$');
+  if (i > 0 && !isRe(s) && !(s.startsWith('/') && s.lastIndexOf('/') > i)) {
+    // Split the modifiers at commas and $client names at "|", outside quotes.
+    const split = (str, sep) => {
+      const out = []; let cur = '', q = '';
+      for (let k = 0; k < str.length; k++) {
+        const c = str[k];
+        if (q) { if (c === '\\' && k + 1 < str.length) { cur += c + str[++k]; continue; } if (c === q) q = ''; cur += c; continue; }
+        if (c === "'" || c === '"') { q = c; cur += c; continue; }
+        if (c === sep) { out.push(cur); cur = ''; continue; }
+        cur += c;
+      }
+      out.push(cur);
+      return out;
+    };
+    for (const m of split(s.slice(i + 1), ',').map(x => x.trim())) {
+      if (m === 'important') r.important = true;
+      else if (m === 'badfilter') r.bad = true;
+      else if (m.startsWith('denyallow=')) r.except = m.slice(10).split('|').map(x => x.trim()).filter(Boolean);
+      else if (m.startsWith('client=')) {
+        r.clients = split(m.slice(7), '|').map(c => {
+          c = c.trim();
+          if (c.length >= 2 && (c[0] === "'" || c[0] === '"') && c[c.length - 1] === c[0]) c = c.slice(1, -1).split('\\' + c[0]).join(c[0]);
+          return c.trim();
+        }).filter(Boolean);
+      } else if (m) r.others.push(m);
+    }
+    s = s.slice(0, i);
+  }
+  const plain = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?$/i;
+  const fields = s.split(/\s+/).filter(Boolean);
+  if (isRe(s)) { r.kind = 'regex'; r.target = s; }
+  else if (fields.length >= 2 && /^[0-9a-f:.]+$/i.test(fields[0]) && fields.slice(1).every(f => plain.test(f))) {
+    r.kind = 'hosts'; r.target = fields.slice(1).join(' '); r.names = fields.slice(1).map(f => f.toLowerCase().replace(/\.$/, ''));
+  } else {
+    let d = s;
+    const suffix = d.startsWith('||');
+    if (suffix) d = d.slice(2);
+    d = d.replace(/\^\|?$/, '');
+    if (d.startsWith('*.') && plain.test(d.slice(2)) && !suffix) { r.kind = 'sub'; r.target = d.slice(2).toLowerCase(); }
+    else if (plain.test(d)) { r.kind = suffix ? 'suffix' : 'exact'; r.target = d.toLowerCase().replace(/\.$/, ''); }
+    else { r.kind = 'pattern'; r.target = s.replace(/^\|\|?/, '').replace(/\^\|?$/, ''); }
+  }
+  return r;
+}
+
+// ruleCovers reports whether rule a covers every name rule b covers, for
+// the simple kinds (one domain); patterns and regexes return false.
+function ruleCovers(a, b) {
+  const under = (n, d) => n === d || n.endsWith('.' + d);
+  const names = b.kind === 'hosts' ? b.names : [b.target];
+  if (!['suffix', 'exact', 'sub', 'hosts'].includes(b.kind)) return false;
+  return names.every(n => {
+    switch (a.kind) {
+      case 'suffix': return under(n, a.target);
+      case 'sub': return b.kind === 'sub' ? under(n, a.target) : n.endsWith('.' + a.target);
+      case 'exact': return (b.kind === 'exact' || b.kind === 'hosts') && n === a.target;
+      case 'hosts': return (b.kind === 'exact' || b.kind === 'hosts') && a.names.includes(n);
+    }
+    return false;
+  });
+}
+
+// rulesView shows the custom rules textarea as a list people can read:
+// what's blocked, what's allowed, for whom, and which rule wins. The
+// textarea stays the one copy of the rules; the list is drawn from it and
+// its buttons edit it, so "Edit as text" and Save work as before.
+function rulesView(ta, textHelp) {
+  const KEY = 'rulesMode';
+  let mode = store.get(KEY) === 'text' ? 'text' : 'list';
+  let known = null; // lower-cased group and device names, once loaded
+  const box = h('div', { class: 'rules-list', 'aria-live': 'polite' });
+  const summary = h('div', { class: 'rules-sum' });
+  const search = h('input', { type: 'search', placeholder: 'Find a rule, such as apple.com', 'aria-label': 'Find a rule', oninput: (ev) => { ev.stopPropagation(); draw(); } });
+  const changed = () => { ta.dispatchEvent(new Event('input', { bubbles: true })); draw(); };
+  const raw = () => ta.value.split('\n');
+  const setLine = (n, text) => {
+    const all = raw();
+    if (text === null) all.splice(n, 1); else all[n] = text;
+    ta.value = all.join('\n');
+    changed();
+  };
+
+  const addIn = h('input', { type: 'text', spellcheck: 'false', autocapitalize: 'off', placeholder: 'Domain, such as ads.example.com', 'aria-label': 'Domain to add',
+    onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(addBlock.getAttribute('aria-pressed') === 'true' ? 'block' : 'allow'); } },
+    oninput: (ev) => ev.stopPropagation() });
+  const pick = (b) => { addBlock.setAttribute('aria-pressed', String(b === addBlock)); addAllow.setAttribute('aria-pressed', String(b === addAllow)); };
+  const addBlock = h('button', { type: 'button', 'aria-pressed': 'true', onclick: () => pick(addBlock) }, 'Block');
+  const addAllow = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => pick(addAllow) }, 'Allow');
+  const addErr = h('span', { class: 'small bad-text', role: 'alert' });
+  const add = (how) => {
+    let v = addIn.value.trim();
+    addErr.textContent = '';
+    if (!v) { addIn.focus(); return; }
+    // A bare domain becomes "||domain^" (it and its subdomains); anything
+    // that already looks like a rule is kept as typed.
+    v = v.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    let rule = /^[a-z0-9_.-]+$/i.test(v) ? '||' + v.toLowerCase().replace(/^\.+|\.+$/g, '') + '^' : v;
+    if (how === 'allow' && !rule.startsWith('@@')) rule = '@@' + rule;
+    if (raw().some(l => l.trim() === rule)) { addErr.textContent = 'That rule is already there.'; return; }
+    const v0 = ta.value.replace(/\s+$/, '');
+    ta.value = v0 ? v0 + '\n' + rule : rule;
+    addIn.value = '';
+    changed();
+  };
+  const adder = h('div', { class: 'rules-add' }, addIn, h('div', { class: 'seg', role: 'group', 'aria-label': 'Block or allow' }, addBlock, addAllow),
+    h('button', { type: 'button', onclick: () => add(addBlock.getAttribute('aria-pressed') === 'true' ? 'block' : 'allow') }, 'Add'), addErr);
+
+  const scope = (r) => {
+    switch (r.kind) {
+      case 'suffix': return 'and all its subdomains';
+      case 'exact': return 'only this exact name';
+      case 'sub': return 'its subdomains, not ' + r.target + ' itself';
+      case 'hosts': return 'only these exact names';
+      case 'pattern': return 'every name matching this pattern';
+      case 'regex': return 'every name matching this regular expression';
+    }
+    return '';
+  };
+
+  const draw = () => {
+    const rows = [];
+    raw().forEach((l, n) => { const t = l.trim(); if (t && t[0] !== '#' && t[0] !== '!') rows.push(Object.assign(describeRule(t), { n })); });
+    const everyone = rows.filter(r => !r.clients.length && !r.bad);
+    const seen = {};
+    const notes = (r) => {
+      const out = [];
+      const key = r.line.replace(/\s+/g, '');
+      if (seen[key] !== undefined && seen[key] !== r.n) out.push(['muted', 'Same as another rule in the list, so it does nothing extra.']);
+      else seen[key] = r.n;
+      if (r.bad) return out;
+      if (!r.allow) {
+        const pool = r.clients.length ? [] : everyone;
+        const winner = pool.find(a => a.allow && ruleCovers(a, r));
+        if (winner) out.push(['warn', 'Never blocks: your allow rule for ' + winner.target + ' wins' + (r.important ? ', even though this one is marked important.' : '.')]);
+        if (r.clients.length) {
+          const a = everyone.find(x => x.allow && ruleCovers(x, r));
+          if (a) out.push(['muted', 'Blocks it on these devices, even though ' + a.target + ' is allowed for everyone.']);
+        }
+      } else if (r.clients.length) {
+        const b = everyone.find(x => !x.allow && ruleCovers(r, x));
+        if (b) out.push(['muted', 'Lets these devices past your block on ' + b.target + '.']);
+      }
+      if (r.clients.length && known) {
+        const miss = r.clients.filter(c => !/^[0-9a-f:.]+$/i.test(c) && !known.has(c.toLowerCase()));
+        if (miss.length) out.push(['warn', 'No group or device is called ' + miss.map(m => '“' + m + '”').join(' or ') + ', so ' + (miss.length === r.clients.length ? 'this rule applies to nobody.' : 'that part does nothing.')]);
+      }
+      return out;
+    };
+    const q = search.value.trim().toLowerCase();
+    const shown = rows.filter(r => !q || r.line.toLowerCase().includes(q) || r.clients.some(c => c.toLowerCase().includes(q)));
+    const row = (r) => {
+      const verb = r.bad ? 'Turned off' : r.allow ? 'Allowed' : 'Blocked';
+      const tags = [];
+      if (r.clients.length) tags.push(h('span', { class: 'badge rule-for', title: 'Applies only to these groups, devices or addresses' }, 'Only for ' + r.clients.join(', ')));
+      if (r.important) tags.push(h('span', { class: 'badge rule-imp', title: 'From AdGuard Home, where it lets a rule beat rules not marked important. Your rules already beat every list here, and allow beats block, so it changes nothing.' }, 'Important'));
+      if (r.except.length) tags.push(h('span', { class: 'badge', title: 'These domains and their subdomains are left out' }, 'Except ' + r.except.join(', ')));
+      if (r.others.length) tags.push(h('span', { class: 'badge' }, '$' + r.others.join(',')));
+      const flip = r.bad ? null : h('button', { type: 'button', class: 'link small', title: (r.allow ? 'Block ' : 'Allow ') + r.target + ' instead',
+        onclick: () => setLine(r.n, r.allow ? r.line.replace(/^@@/, '') : '@@' + r.line) }, r.allow ? 'Block instead' : 'Allow instead');
+      return h('li', { class: 'rule ' + (r.bad ? 'off' : r.allow ? 'allow' : 'block'), title: r.line },
+        h('span', { class: 'rule-ic', role: 'img', 'aria-label': verb }, r.bad ? '–' : r.allow ? '✓' : '⊘'),
+        h('div', { class: 'rule-main' },
+          h('div', { class: 'rule-name' }, h('span', { class: 'mono' }, r.target), h('span', { class: 'muted small' }, r.bad ? 'switches off the same rule in your blocklists' : scope(r))),
+          tags.length ? h('div', { class: 'rule-tags' }, tags) : null,
+          notes(r).map(([k, t]) => h('div', { class: 'small ' + (k === 'warn' ? 'rule-warn' : 'muted') }, t))),
+        h('div', { class: 'rule-act' }, flip,
+          h('button', { type: 'button', class: 'rule-x', title: 'Remove ' + r.line, 'aria-label': 'Remove ' + r.line, onclick: () => setLine(r.n, null) }, '×')));
+    };
+    const blocks = shown.filter(r => !r.allow && !r.bad), allows = shown.filter(r => r.allow && !r.bad), offs = shown.filter(r => r.bad);
+    const nb = rows.filter(r => !r.allow && !r.bad).length, na = rows.filter(r => r.allow && !r.bad).length, nd = rows.filter(r => r.clients.length).length;
+    fill(summary, rows.length ? [
+      h('span', { class: 'pill bad' }, plural(nb, 'blocked')),
+      h('span', { class: 'pill ok' }, plural(na, 'allowed')),
+      nd ? h('span', { class: 'pill' }, nd + ' for some devices only') : null,
+      rows.some(r => r.important) ? h('span', { class: 'pill' }, rows.filter(r => r.important).length + ' marked important') : null,
+    ] : null);
+    const sect = (title, list, cls) => list.length ? h('section', { class: 'rules-sect ' + cls }, h('h3', {}, title, ' ', h('span', { class: 'muted small' }, String(list.length))), h('ul', {}, list.map(row))) : null;
+    fill(box, !rows.length ? h('p', { class: 'muted small' }, 'No custom rules yet. Add a domain below to block or allow it.')
+      : !shown.length ? h('p', { class: 'muted small' }, 'No rule matches “' + search.value.trim() + '”.')
+        : h('div', { class: 'rules-cols' }, sect('Blocked', blocks, 'block'), sect('Allowed', allows, 'allow'), sect('Turned off in your lists', offs, 'off')));
+  };
+  // A count with a word that stays the same ("3 blocked").
+  function plural(n, w) { return fmtNum(n) + ' ' + w; }
+
+  const how = h('details', { class: 'rules-how' }, h('summary', {}, 'Which rule wins'),
+    h('ol', { class: 'small' },
+      h('li', {}, 'Rules ', h('b', {}, 'for some devices'), ' come first on those devices. There, an allow rule wins over a block rule.'),
+      h('li', {}, 'Then rules for ', h('b', {}, 'everyone'), '. An allow rule wins over a block rule, wherever it is in the list.'),
+      h('li', {}, 'Your rules win over every blocklist, allowlist and blocked service.')),
+    h('p', { class: 'small muted' }, h('b', {}, 'Important'), ' comes from AdGuard Home, where it lets a rule beat the rules that aren’t marked important. DNServ doesn’t need it: your rules already beat every list, and an allow rule of yours always wins over a block rule of yours. So it changes nothing here, and you can leave it or remove it.'));
+
+  const listPane = h('div', { class: 'rules-pane' }, h('div', { class: 'rules-tools' }, search, summary), box, adder);
+  const textPane = h('div', { class: 'rules-pane' }, ta, textHelp);
+  const bList = h('button', { type: 'button', onclick: () => show('list') }, 'List');
+  const bText = h('button', { type: 'button', onclick: () => show('text') }, 'Text');
+  const show = (m) => {
+    mode = m;
+    store.set(KEY, m === 'text' ? 'text' : null);
+    bList.setAttribute('aria-pressed', String(m === 'list'));
+    bText.setAttribute('aria-pressed', String(m === 'text'));
+    listPane.hidden = m !== 'list';
+    textPane.hidden = m !== 'text';
+    if (m === 'list') draw();
+  };
+  const out = h('div', { class: 'rules-view' },
+    h('div', { class: 'rules-head' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Show rules as' }, bList, bText), how),
+    listPane, textPane);
+  show(mode);
+  if (raw().some(l => /\$.*client=/.test(l))) {
+    Promise.all([api('GET', '/devices'), api('GET', '/groups')]).then(([ds, gs]) => {
+      known = new Set();
+      (ds || []).forEach(d => d.name && known.add(d.name.toLowerCase()));
+      ((gs && gs.groups) || []).forEach(g => g.name && known.add(g.name.toLowerCase()));
+      if (mode === 'list') draw();
+    }).catch(() => { /* names stay unchecked */ });
+  }
+  return out;
+}
+
 function scheduleEditor(sc) {
   const rules = h('textarea', { 'data-f': 'rules', spellcheck: 'false', class: 'short', placeholder: 'youtube.com\ntiktok.com', 'aria-label': 'Domains to block' }, (sc.rules || []).join('\n'));
   const svc = servicePicker(sc.services, 'Services to block during this time', true);
@@ -4343,16 +4571,18 @@ async function settings(main, key) {
   }
 
   if (can('rules.edit')) {
+    const ta = h('textarea', { name: 'rules', spellcheck: 'false', 'aria-label': 'Custom rules', class: 'tall' }, (eff.Filtering.Rules || []).join('\n'));
+    const help = h('div', {},
+      h('p', { class: 'muted small' }, h('code', {}, '||ads.example.com^'), ' blocks a domain and its subdomains · ', h('code', {}, '@@||cdn.example.com^'), ' always allows · ',
+        h('code', {}, '*.tracker.example'), ' subdomains only · ', h('code', {}, 'exact.example.com'), ' just that name · ',
+        h('code', {}, '||ad-*.example.com^'), ' wildcards · ', h('code', {}, '/^ads[0-9]+\\./'), ' regex. Custom rules beat every list.'),
+      h('p', { class: 'muted small' }, 'For some devices only, add ', h('code', {}, '$client='), ' with a group, a device name or an address: ',
+        h('code', {}, '||tiktok.com^$client=Kids'), ' · ', h('code', {}, "@@||games.example^$client='Living room TV'|192.168.1.20"),
+        '. These work like the group’s own rules, even for a group that doesn’t use the household’s rules.'));
     add('rules', h('div', { class: 'card' },
       h('h2', {}, 'Custom rules ', origin('rules')),
       form({ 'data-track': true }, [
-        h('textarea', { name: 'rules', spellcheck: 'false', 'aria-label': 'Custom rules', class: 'tall' }, (eff.Filtering.Rules || []).join('\n')),
-        h('p', { class: 'muted small' }, h('code', {}, '||ads.example.com^'), ' blocks a domain and its subdomains · ', h('code', {}, '@@||cdn.example.com^'), ' always allows · ',
-          h('code', {}, '*.tracker.example'), ' subdomains only · ', h('code', {}, 'exact.example.com'), ' just that name · ',
-          h('code', {}, '||ad-*.example.com^'), ' wildcards · ', h('code', {}, '/^ads[0-9]+\\./'), ' regex. Custom rules beat every list.'),
-        h('p', { class: 'muted small' }, 'For some devices only, add ', h('code', {}, '$client='), ' with a group, a device name or an address: ',
-          h('code', {}, '||tiktok.com^$client=Kids'), ' · ', h('code', {}, "@@||games.example^$client='Living room TV'|192.168.1.20"),
-          '. These work like the group’s own rules, even for a group that doesn’t use the household’s rules.'),
+        rulesView(ta, help),
         h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save')),
       ], (f) => save({ rules: lines(val(f, 'rules')).filter(l => !l.startsWith('#') && !l.startsWith('!')) }, { rules: norm(eff.Filtering.Rules) }))));
   }
