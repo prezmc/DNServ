@@ -351,7 +351,7 @@ func (s *Store) run() {
 	hostTick := time.NewTicker(hostEvery)
 	defer hostTick.Stop()
 	var host hostSampler
-	s.sampleHost(&host, s.now())
+	s.sampleHost(&host, time.Now())
 	// First clean-up shortly after start, then hourly.
 	first := time.NewTimer(30 * time.Second)
 	defer first.Stop()
@@ -367,7 +367,7 @@ func (s *Store) run() {
 		case <-tick.C:
 			flush()
 		case <-hostTick.C:
-			s.sampleHost(&host, s.now())
+			s.sampleHost(&host, time.Now())
 		case c := <-s.clearReq:
 			// Write what is waiting first, so nothing recorded before the
 			// clear turns up after it.
