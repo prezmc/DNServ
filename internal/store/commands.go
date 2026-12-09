@@ -1089,6 +1089,8 @@ func clearField(s *Settings, f string) error {
 		s.FlagCountries = nil
 	case "trusted_domains":
 		s.TrustedDomains = nil
+	case "reports":
+		s.Reports = nil
 	default:
 		return fmt.Errorf("unknown setting %q", f)
 	}

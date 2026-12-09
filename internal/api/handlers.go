@@ -682,7 +682,7 @@ func (a *API) patchSettings(w http.ResponseWriter, r *http.Request, p *Principal
 	}
 	hist := patch.TouchesHistory()
 	if hist && !p.Can(store.PermUsers) {
-		writeErr(w, http.StatusForbidden, "only admins can change how long query history is kept")
+		writeErr(w, http.StatusForbidden, "only admins can change how long query history is kept or turn device reports on")
 		return
 	}
 	if !(up || nw || lists || rules || hist) {

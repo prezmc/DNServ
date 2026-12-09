@@ -275,6 +275,16 @@ type AnalyticsConfig struct {
 	// FlagCountries are country codes (RU, KP) whose answers risk scoring
 	// flags, with RiskScoring.CountryPoints. Needs GeoData.
 	FlagCountries []string `yaml:"flag_countries"`
+	// Reports turns on the automatic device reports.
+	Reports ReportsConfig `yaml:"reports"`
+}
+
+// ReportsConfig says which device reports are made: one per week (Monday
+// to Sunday) and one per calendar month, in the configured time zone.
+// Both are off by default.
+type ReportsConfig struct {
+	Weekly  bool `yaml:"weekly" json:"weekly"`
+	Monthly bool `yaml:"monthly" json:"monthly"`
 }
 
 // History limits.

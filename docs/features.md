@@ -337,6 +337,25 @@ Everything DNServ does today, in more detail than the README.
   The Query log filters by risk (low and above, medium and above, high
   only), for one device or all, and shows low-risk badges too; the CSV
   export follows the filter.
+- **Device reports.** Activity → Device reports. Off until an admin
+  ticks **Weekly** (Monday to Sunday) and/or **Monthly**. Soon after each
+  period ends, every server adds up what each device did from the hourly
+  history (asking the other servers for theirs) and saves the report in
+  `data_dir/reports` (the last 26 weekly and 24 monthly), so a report
+  survives losing a server. It is made in the background, never while
+  answering lookups. Per device: lookups a day against its usual, days
+  active, time of day, each day, what it is used for (traffic map
+  categories), top apps and sites, most blocked, risky lookups and new
+  sites. **Worth a look** flags: risky domains that got answers (High risk
+  makes it **Needs a look**), apps blocked for the device under Blocked
+  services that it kept trying (100+ tries), and being at least twice as
+  busy as usual; notes cover risky domains that were all blocked, one
+  unusually busy day, most lookups overnight, mostly blocked, a new device
+  and new sites. "Usual" and "new" need a week of history before the
+  period. **This week so far** / **This month so far** add up the current
+  period without saving it; **Print** prints or saves a PDF. Reports need
+  the Query log permission to read, and go with the history when an admin
+  clears it.
 - **How scores work, and tuning.** System → Risk scoring → **How risk
   scores work** explains the scoring from the numbers in force: the risk
   levels, how points add up, each list's points and entries, the answer

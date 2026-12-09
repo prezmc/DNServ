@@ -720,3 +720,38 @@ button.rule-x:hover { color: var(--bad); background: color-mix(in srgb, var(--ba
 @media (max-width: 640px) {
   .rule-act { flex-direction: column-reverse; align-items: flex-end; }
 }
+
+/* device reports */
+.page-head select.rep-pick { width: auto; max-width: min(26rem, 100%); }
+.rep-settings summary .pill { margin-left: .4rem; }
+.rep-settings .row { gap: .6rem; margin-top: .4rem; }
+.rep-head h2 { display: flex; align-items: center; gap: .3rem; }
+.rep-tools { margin-bottom: .6rem; }
+.rep-tools input[type=search] { flex: 1; min-width: 12rem; max-width: 22rem; }
+details.rep-dev { border-left: 3px solid var(--line); }
+details.rep-dev.lv-high { border-left-color: var(--bad); }
+details.rep-dev.lv-medium { border-left-color: var(--warn); }
+details.rep-dev > summary { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; list-style: none; }
+details.rep-dev > summary::-webkit-details-marker { display: none; }
+details.rep-dev > summary::before { content: "\25b8"; color: var(--muted); transition: transform .15s; }
+details.rep-dev[open] > summary::before { transform: rotate(90deg); }
+.rep-name { font-weight: 650; }
+.rep-sum { font-weight: 400; font-variant-numeric: tabular-nums; }
+.rep-up { color: var(--warn); font-weight: 600; }
+.rep-concerns { list-style: none; padding: 0; margin: 0 0 .6rem; display: grid; gap: .4rem; }
+.rep-concern { padding: .45rem .7rem; border-radius: 8px; border-left: 3px solid var(--line); background: var(--code); font-size: .9rem; }
+.rep-concern.lv-high { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+.rep-concern.lv-medium { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 11%, transparent); }
+.rep-names { display: flex; flex-wrap: wrap; gap: 0 .3rem; margin-top: .15rem; }
+.rep-names .link { padding: .1rem .2rem; font-size: .85rem; }
+.rep-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .5rem 1.25rem; margin-bottom: .5rem; }
+.rep-charts h3, details.rep-dev .dp-grid h3 { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: .4rem 0 .3rem; }
+.rep-bars { width: 100%; max-width: 420px; height: auto; display: block; }
+.rep-bars rect { fill: var(--s-allowed); }
+.rep-bars rect.night { fill: var(--s-4); }
+.rep-bars text { fill: var(--muted); font-size: 7px; }
+@media print {
+  nav.side, .no-print, .rep-settings { display: none !important; }
+  .shell { display: block; background: none; }
+  details.rep-dev { break-inside: avoid; box-shadow: none; }
+}

@@ -218,6 +218,9 @@ type Result struct {
 	// Slow only: each node's load, upstream and cache figures, for the
 	// likely cause.
 	Causes []SlowCause `json:"causes,omitempty"`
+
+	// Report only: each device's activity.
+	Report *ReportData `json:"report,omitempty"`
 }
 
 // Validate fills defaults and checks a query.
@@ -249,6 +252,10 @@ func (q *Query) Validate() error {
 	}
 	switch q.Kind {
 	case KindSummary, KindSearch, KindFlow, KindCache, KindBeacons:
+	case KindReport:
+		if err := validReport(q); err != nil {
+			return err
+		}
 	case KindSlow:
 		if err := validSlow(q); err != nil {
 			return err
@@ -351,6 +358,8 @@ func (s *Store) Run(ctx context.Context, q Query) (*Result, error) {
 		err = s.beacons(ctx, &q, res)
 	case KindSlow:
 		err = s.slowLookups(ctx, &q, res)
+	case KindReport:
+		err = s.report(ctx, &q, res)
 	}
 	if err != nil {
 		return nil, err
@@ -723,6 +732,9 @@ func Merge(q Query, parts []*Result) *Result {
 	}
 	if q.Kind == KindSlow {
 		out.SlowTotals = mergeSlowTotals(parts)
+	}
+	if q.Kind == KindReport {
+		out.Report = mergeReports(parts)
 	}
 	for _, pt := range series {
 		out.Series = append(out.Series, *pt)
