@@ -83,8 +83,9 @@ type State struct {
 	// itself. Not a setting either: it isn't in settings history.
 	Updates UpdatePrefs `json:"updates,omitzero"`
 	// Usage is whether the cluster sends DNServ's developers a weekly
-	// anonymous usage summary (docs/usage-stats.md). Off until an admin
-	// says yes. Not a setting: it isn't in settings history.
+	// anonymous usage summary (docs/usage-stats.md). New installs start
+	// with it on (Default), installs from before that stay as they were.
+	// Not a setting: it isn't in settings history.
 	Usage UsagePrefs `json:"usage,omitzero"`
 }
 
@@ -98,6 +99,9 @@ type UsagePrefs struct {
 	// Schema is the report version the admin agreed to. A newer DNServ
 	// whose report holds more asks again before sending it.
 	Schema int `json:"schema,omitempty"`
+	// Default says the "yes" came from a new install's default, not from
+	// an admin. It is cleared by any choice an admin makes.
+	Default bool `json:"default,omitempty"`
 	// SentWeek is the ISO week ("2026-W46") of the last summary sent,
 	// SentAt when, and Last the summary itself, shown in Settings.
 	SentWeek string          `json:"sent_week,omitempty"`
@@ -107,6 +111,16 @@ type UsagePrefs struct {
 
 // Sending says whether summaries of the given schema may be sent.
 func (u UsagePrefs) Sending(schema int) bool { return u.Choice == "yes" && u.Schema >= schema }
+
+// UsageGrace is how long a new install's default "yes" waits before the
+// first summary goes out, so the admin sees the choice in the setup
+// wizard and Settings before anything is sent.
+const UsageGrace = 24 * time.Hour
+
+// SendingAt is Sending, also holding back a default "yes" for UsageGrace.
+func (u UsagePrefs) SendingAt(schema int, now time.Time) bool {
+	return u.Sending(schema) && (!u.Default || now.Sub(u.At) >= UsageGrace)
+}
 
 // UpdatePrefs say how DNServ looks for new versions. The zero value is
 // the default: check every few hours, install only when someone asks.

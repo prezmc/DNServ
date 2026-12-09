@@ -339,7 +339,7 @@ func run() error {
 		Version:  version,
 		Channel:  func() string { return st.State().Updates.Channel },
 		IsLeader: func() bool { return cl.LocalStatus().State == "Leader" },
-		Allowed:  func() bool { return st.State().Usage.Sending(usage.Schema) },
+		Allowed:  func() bool { return st.State().Usage.SendingAt(usage.Schema, time.Now()) },
 		SentWeek: func() string { return st.State().Usage.SentWeek },
 		Stats:    adm.UsageStats,
 		Sent: func(week string, report []byte) error {

@@ -72,10 +72,11 @@ Everything DNServ does today, in more detail than the README.
 - **Safe by default.** Only private networks may query unless you configure
   `allowed_nets`, so a node can't become an open resolver by accident.
   Optional per-client rate limit.
-- **Weekly usage summary, only if you say yes.** The setup wizard asks
-  with two equal choices and nothing picked; change it any time under
-  System → General → Weekly usage summary, where you can also see exactly what
-  would be sent. If yes, the leading server sends one short anonymous
+- **Weekly usage summary, on by default, easy to turn off.** The setup
+  wizard shows it already picked; choose No thanks to turn it off, or turn
+  it off any time under System → General → Weekly usage summary, where you
+  can also see exactly what would be sent. Nothing goes out in a new
+  install's first day, and older installs keep the choice they made. If on, the leading server sends one short anonymous
   summary a week (version, server count, rough ranges of devices and
   lookups, answer speed, which features are on), never a domain, address
   or name, with no ID linking one week to the next. `DNSERV_USAGE_REPORT=off`
