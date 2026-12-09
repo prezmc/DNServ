@@ -174,7 +174,10 @@ Everything DNServ does today, in more detail than the README.
   or `kids-ipad.<server name>` for DNS over TLS or DNS over QUIC (needs a certificate that
   covers that name, such as a wildcard). The device's group, schedules and
   `$client=` rules then follow the ID, whatever address it asks from; a
-  device can have only IDs and no fixed address. The Query log names the
+  device can have only IDs and no fixed address. The one exception: from
+  an address that belongs to a *different* device, that device's own
+  group applies, so a child's tablet can't borrow a parent's ID to get
+  the parent's filtering. The Query log names the
   device by its ID and lists its lookups from any address, the Devices
   page counts them together.
   AdGuard Home ClientIDs come across in the importer.
@@ -358,7 +361,12 @@ Everything DNServ does today, in more detail than the README.
   unusually busy day, most lookups overnight, mostly blocked, a new device
   and new sites. "Usual" and "new" need a week of history before the
   period. **This week so far** / **This month so far** add up the current
-  period without saving it; **Print** prints or saves a PDF. Reports need
+  period without saving it; **Print** prints or saves a PDF. Admins can
+  **Run again** a saved report (it is added up again from the history and
+  saved on every server, unless the history no longer covers the whole
+  period), **Delete** one or **Delete all reports** (on every server; a
+  deleted period isn't made again on its own), and **Make last week's /
+  last month's report now**. Reports need
   the Query log permission to read, and go with the history when an admin
   clears it.
 - **How scores work, and tuning.** System → Risk scoring → **How risk

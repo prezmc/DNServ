@@ -208,7 +208,7 @@ func (a *API) ssoFinish(w http.ResponseWriter, r *http.Request) {
 		fail("the sign-in from "+c.Name+" couldn't be read", err)
 		return
 	}
-	u, msg, err := a.ssoUser(c, store.SSOSubject(c.Issuer, idt.Subject), cl)
+	u, pending, msg, err := a.ssoUser(c, store.SSOSubject(c.Issuer, idt.Subject), cl)
 	if u == nil {
 		fail(msg, err)
 		return
@@ -216,75 +216,101 @@ func (a *API) ssoFinish(w http.ResponseWriter, r *http.Request) {
 	a.Throttle.Succeed(ipKey)
 	stage, ttl := auth.StageFull, auth.AbsoluteTTL
 	switch {
+	case pending != "":
+		// Matched only by the provider's username, which isn't proof:
+		// DNServ's own second step must pass before the link is saved,
+		// even when the provider is trusted for MFA.
+		stage, ttl = auth.StageMFA, auth.PendingTTL
 	case c.TrustMFA:
 	case u.MFAEnrolled():
 		stage, ttl = auth.StageMFA, auth.PendingTTL
 	default:
 		stage, ttl = auth.StageEnroll, auth.PendingTTL
 	}
-	token, _ := a.Sessions.CreateVia(u.ID, stage, ip, r.UserAgent(), "sso")
+	token, _ := a.Sessions.CreateSSO(u.ID, stage, ip, r.UserAgent(), pending)
 	a.setCookie(w, r, token, ttl)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+// ssoLinkPending saves a single sign-on link that waited for DNServ's
+// own second step (see ssoUser), once that step has passed.
+func (a *API) ssoLinkPending(s *auth.Session, u *store.User) {
+	if s == nil || s.Link == "" || u.SSOSubject != "" {
+		return
+	}
+	st := a.Store.State()
+	if st.SSO == nil || !strings.HasPrefix(s.Link, st.SSO.Issuer+" ") || st.UserBySSO(s.Link) != nil {
+		return
+	}
+	if _, err := a.Store.Apply(store.NewCommand(store.OpUserSSOLink, u.Username, store.UserSSOLink{ID: u.ID, Subject: s.Link})); err != nil && a.Log != nil {
+		a.Log.Warn("could not save the single sign-on link", "user_id", oneLine(u.ID), "err", oneLine(err.Error()))
+	}
+}
+
 // ssoUser finds (or, when allowed, creates) the user for a provider
 // account, and ties the account to them the first time. A user is
-// matched by a verified email, or the provider's username, equal to their
-// DNServ username.
-func (a *API) ssoUser(c *store.SSOConfig, subject string, cl ssoClaims) (*store.User, string, error) {
+// matched by a verified email equal to their DNServ username, which links
+// at once. A match by the provider's username only (Microsoft's
+// preferred_username) isn't proof of anything, since many providers let
+// people change it: then pending is the subject to link once the person
+// has also passed DNServ's own second step, and the user must have one.
+func (a *API) ssoUser(c *store.SSOConfig, subject string, cl ssoClaims) (u *store.User, pending, msg string, err error) {
 	st := a.Store.State()
 	notAllowed := "your " + c.Name + " account isn't allowed to sign in here; ask an admin to add a DNServ user named after your email address"
-	u := st.UserBySSO(subject)
+	u = st.UserBySSO(subject)
 	verified := cl.EmailVerified != nil && *cl.EmailVerified && strings.Contains(cl.Email, "@")
 	if u == nil {
-		var names []string
+		byEmail := false
 		if verified {
-			names = append(names, cl.Email)
-		}
-		if cl.PreferredUsername != "" {
-			names = append(names, cl.PreferredUsername)
-		}
-		for _, n := range names {
-			if x := st.UserByName(n); x != nil {
-				u = x
-				break
+			if u = st.UserByName(cl.Email); u != nil {
+				byEmail = true
 			}
+		}
+		if u == nil && cl.PreferredUsername != "" {
+			u = st.UserByName(cl.PreferredUsername)
 		}
 		if u != nil && u.SSOSubject != "" && sameIssuer(u.SSOSubject, subject) {
 			// Already tied to a different account at this provider.
-			return nil, notAllowed, fmt.Errorf("user %q is linked to another account", u.Username)
+			return nil, "", notAllowed, fmt.Errorf("user %q is linked to another account", u.Username)
 		}
 		if u == nil && c.AutoCreate && verified {
 			dom := strings.ToLower(cl.Email[strings.LastIndex(cl.Email, "@")+1:])
 			if slices.Contains(c.Domains, dom) {
 				hash, err := auth.HashPassword(auth.RandomID(32))
 				if err != nil {
-					return nil, "couldn't create your account; try again", err
+					return nil, "", "couldn't create your account; try again", err
 				}
 				id := auth.RandomID(9)
 				if _, err := a.Store.Apply(store.NewCommand(store.OpUserCreate, "single sign-on", store.UserCreate{
 					ID: id, Username: strings.ToLower(cl.Email), Role: store.RoleViewer, PasswordHash: hash})); err != nil {
-					return nil, "couldn't create your account: " + err.Error(), err
+					return nil, "", "couldn't create your account: " + err.Error(), err
 				}
-				u = a.Store.State().Users[id]
+				u, byEmail = a.Store.State().Users[id], true
 			}
 		}
 		if u == nil {
-			return nil, notAllowed, nil
+			return nil, "", notAllowed, nil
 		}
-		if !u.Disabled {
-			if _, err := a.Store.Apply(store.NewCommand(store.OpUserSSOLink, u.Username, store.UserSSOLink{ID: u.ID, Subject: subject})); err != nil {
-				if errors.Is(err, store.ErrUnavailable) {
-					return nil, "the first single sign-on needs the cluster; sign in with your password for now", err
-				}
-				return nil, notAllowed, err
+		if u.Disabled {
+			return nil, "", "this account is turned off", nil
+		}
+		if !byEmail {
+			if !u.MFAEnrolled() {
+				return nil, "", "sign in with your DNServ password once to set up two-factor sign-in, then " + c.Name + " will work", nil
 			}
+			return u, subject, "", nil
+		}
+		if _, err := a.Store.Apply(store.NewCommand(store.OpUserSSOLink, u.Username, store.UserSSOLink{ID: u.ID, Subject: subject})); err != nil {
+			if errors.Is(err, store.ErrUnavailable) {
+				return nil, "", "the first single sign-on needs the cluster; sign in with your password for now", err
+			}
+			return nil, "", notAllowed, err
 		}
 	}
 	if u.Disabled {
-		return nil, "this account is turned off", nil
+		return nil, "", "this account is turned off", nil
 	}
-	return u, "", nil
+	return u, "", "", nil
 }
 
 // ssoTrusted reports whether a full session without DNServ's own second
@@ -292,6 +318,12 @@ func (a *API) ssoUser(c *store.SSOConfig, subject string, cl ssoClaims) (*store.
 // still trusted for MFA. Turning that off ends such sessions.
 func ssoTrusted(st *store.State, s *auth.Session) bool {
 	return s.Via == "sso" && st.SSO != nil && st.SSO.TrustMFA
+}
+
+// sameSSOIssuer compares issuer addresses as Clean stores them.
+func sameSSOIssuer(a, b string) bool {
+	norm := func(s string) string { return strings.TrimRight(strings.TrimSpace(s), "/") }
+	return norm(a) == norm(b)
 }
 
 func oneLine(s string) string { return strings.NewReplacer("\n", " ", "\r", " ").Replace(s) }
@@ -357,13 +389,18 @@ func (a *API) ssoFromInput(in ssoInput) store.SSOConfig {
 		AutoCreate: in.AutoCreate, Domains: in.Domains, TrustMFA: in.TrustMFA}
 	if in.ClientSecret != nil {
 		c.ClientSecret = *in.ClientSecret
-	} else if old := a.Store.State().SSO; old != nil {
+	} else if old := a.Store.State().SSO; old != nil && sameSSOIssuer(old.Issuer, in.Issuer) {
+		// The saved secret only goes back to the provider it was made
+		// for: a new issuer needs it typed again.
 		c.ClientSecret = old.ClientSecret
 	}
 	return c
 }
 
 func (a *API) putSSO(w http.ResponseWriter, r *http.Request, p *Principal) {
+	if !personOnly(w, p, "set up single sign-on") {
+		return
+	}
 	var in ssoInput
 	if !readJSON(w, r, &in) {
 		return
@@ -384,6 +421,9 @@ func (a *API) putSSO(w http.ResponseWriter, r *http.Request, p *Principal) {
 }
 
 func (a *API) deleteSSO(w http.ResponseWriter, r *http.Request, p *Principal) {
+	if !personOnly(w, p, "change single sign-on") {
+		return
+	}
 	if _, ok := a.apply(w, store.NewCommand(store.OpSSOSet, p.Actor(), store.SSOConfig{})); !ok {
 		return
 	}
@@ -422,6 +462,9 @@ func (a *API) testSSO(w http.ResponseWriter, r *http.Request, _ *Principal) {
 }
 
 func (a *API) unlinkSSO(w http.ResponseWriter, r *http.Request, p *Principal) {
+	if !personOnly(w, p, "change single sign-on") {
+		return
+	}
 	if _, ok := a.apply(w, store.NewCommand(store.OpUserSSOLink, p.Actor(), store.UserSSOLink{ID: r.PathValue("id")})); !ok {
 		return
 	}

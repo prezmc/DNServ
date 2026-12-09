@@ -48,7 +48,9 @@ func (a *API) clusterStatus(w http.ResponseWriter, r *http.Request, p *Principal
 // unless the config sets one.
 func (a *API) joinCode(w http.ResponseWriter, r *http.Request, p *Principal) {
 	var req struct{ Host string }
-	if !a.needCluster(w) || !readJSON(w, r, &req) {
+	// A join code admits a server that receives everything, so only a
+	// signed-in person may make one, never an API token.
+	if !personOnly(w, p, "make join codes") || !a.needCluster(w) || !readJSON(w, r, &req) {
 		return
 	}
 	a.Cluster.LearnHost(req.Host)

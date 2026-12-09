@@ -277,6 +277,7 @@ func run() error {
 		return err
 	}
 	blocks := blockpage.New(srv.Explain, log.With("component", "blockpage"))
+	blocks.Allowed = srv.ClientAllowed
 	syncBlockPage(blocks, cfg, log)
 	defer blocks.Stop()
 	// Dashboard HTTPS: off until turned on in Settings.
@@ -391,6 +392,7 @@ func run() error {
 	// made in the background from history.
 	if hist != nil {
 		adm.ReportsDir = filepath.Join(cfg.DataDir, "reports")
+		cl.Handle(api.PeerReports, adm.ReportsPeerHandler)
 		go adm.RunReports(ctx)
 	}
 	adm.CheckDomain = engine.Lookup
@@ -723,7 +725,11 @@ func run() error {
 	httpSrv := &http.Server{
 		Handler:           httpsMgr.RedirectHTTPS(webHandler),
 		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug), // TLS handshake noise
+		// Room for a 64 MB backup upload on a slow link, but a client
+		// can't hold a connection open by sending its body slowly.
+		ReadTimeout: 2 * time.Minute,
+		IdleTimeout: 2 * time.Minute,
+		ErrorLog:    slog.NewLogLogger(log.Handler(), slog.LevelDebug), // TLS handshake noise
 	}
 	go func() {
 		log.Info("http listening", "addr", httpLn.Addr())
@@ -820,7 +826,7 @@ func runWitness(base config.Config, st *store.Store, log *slog.Logger) error {
 		}
 		fmt.Fprintf(w, "DNServ witness %q\nIn a cluster: %v\nLeader: %s\n\nThis container only votes in the cluster. Manage it from a DNServ node's dashboard under Cluster.\n", cl.Name(), cl.Joined(), leader)
 	})
-	httpSrv := &http.Server{Addr: base.HTTP.Listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	httpSrv := &http.Server{Addr: base.HTTP.Listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 	go func() {
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server failed", "err", err)

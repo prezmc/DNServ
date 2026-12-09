@@ -488,6 +488,12 @@ func (m *Manager) RedirectHTTPS(next http.Handler) http.Handler {
 			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 			return
 		}
+		if r.TLS != nil && m.redirect.Load() {
+			// The owner chose HTTPS only: tell browsers to keep to it.
+			// A day, so turning HTTPS off later doesn't lock anyone out
+			// for long.
+			w.Header().Set("Strict-Transport-Security", "max-age=86400")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

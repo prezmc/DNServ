@@ -30,6 +30,11 @@ type Explainer func(name string, client netip.Addr) (filter.Match, string)
 
 // Page is the block page server. Its zero value isn't usable; use New.
 type Page struct {
+	// Allowed, when set, says which clients may see the page: those that
+	// may use the DNS server. Others get a bare refusal, so the page
+	// can't be used from outside to learn what is blocked here.
+	Allowed func(netip.Addr) bool
+
 	explain Explainer
 	note    atomic.Pointer[string]
 	log     *slog.Logger
@@ -140,6 +145,13 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "blocked", http.StatusMethodNotAllowed)
 		return
+	}
+	if p.Allowed != nil {
+		ap, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !p.Allowed(ap.Addr().Unmap()) {
+			http.Error(w, "not available", http.StatusForbidden)
+			return
+		}
 	}
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {

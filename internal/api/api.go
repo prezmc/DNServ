@@ -471,9 +471,17 @@ func unsafeMethod(m string) bool {
 
 func (a *API) setCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
 	http.SetCookie(w, &http.Cookie{
-		Name: CookieName, Value: token, Path: "/", HttpOnly: true, Secure: r.TLS != nil,
+		Name: CookieName, Value: token, Path: "/", HttpOnly: true, Secure: viaHTTPS(r),
 		SameSite: http.SameSiteStrictMode, MaxAge: int(maxAge / time.Second),
 	})
+}
+
+// viaHTTPS reports whether the browser reached the dashboard over HTTPS:
+// here, or through a reverse proxy that ends HTTPS and says so. Trusting
+// the header is safe for this use: a client that lies only stops its own
+// cookie working over plain HTTP.
+func viaHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
 func clientIP(r *http.Request) string {

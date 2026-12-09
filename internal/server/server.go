@@ -290,6 +290,15 @@ func (s *Server) HandleClient(req *dns.Msg, client netip.Addr, id string, udp bo
 	if req.Opcode != dns.OpcodeQuery || len(req.Question) != 1 || req.Response {
 		return s.finalize(req, rcodeMsg(req, dns.RcodeFormatError), udp)
 	}
+	if udp && req.Question[0].Qtype == dns.TypeANY {
+		// ANY over UDP is the classic amplification query, and nothing
+		// legitimate needs it (RFC 8482). An empty truncated answer
+		// sends real clients to TCP, where a forged source can't work.
+		m := new(dns.Msg)
+		m.SetReply(req)
+		m.Truncated = true
+		return m
+	}
 	resp, outcome, match, from := s.resolve(req, client, id)
 	took := time.Since(start)
 	s.Metrics.observe(outcome, resp, took)
@@ -520,6 +529,12 @@ func (s *Server) exchange(ctx context.Context, key string, req *dns.Msg) (*dns.M
 	} else {
 		resp, err = res.Exchange(ctx, up)
 	}
+	if err == nil && !sameQuestion(resp, up) {
+		// Plain DNS upstreams are matched only by ID and port; an answer
+		// to some other question is forged or broken and must not be
+		// cached under this one.
+		err = fmt.Errorf("upstream %s answered a different question", from)
+	}
 	if err != nil {
 		s.Metrics.upstreamErrors.Add(1)
 		return nil, "", err
@@ -528,6 +543,20 @@ func (s *Server) exchange(ctx context.Context, key string, req *dns.Msg) (*dns.M
 		s.cache.Set(key, resp)
 	}
 	return resp, from, nil
+}
+
+// sameQuestion reports whether resp answers q's question. An answer with
+// no question section (some servers send one with an error code) is
+// accepted as long as it carries no records.
+func sameQuestion(resp, q *dns.Msg) bool {
+	if resp == nil {
+		return false
+	}
+	if len(resp.Question) == 0 {
+		return len(resp.Answer) == 0
+	}
+	a, b := resp.Question[0], q.Question[0]
+	return len(resp.Question) == 1 && a.Qtype == b.Qtype && a.Qclass == b.Qclass && strings.EqualFold(a.Name, b.Name)
 }
 
 // refresh revalidates an entry in the background (prefetch or stale).
@@ -589,6 +618,10 @@ func (s *Server) finalize(req, resp *dns.Msg, udp bool) *dns.Msg {
 	}
 	return resp
 }
+
+// ClientAllowed reports whether a client may use this server
+// (dns.allowed_nets).
+func (s *Server) ClientAllowed(a netip.Addr) bool { return s.clientAllowed(a) }
 
 func (s *Server) clientAllowed(a netip.Addr) bool {
 	if !a.IsValid() {

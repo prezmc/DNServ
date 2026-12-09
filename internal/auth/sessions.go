@@ -40,6 +40,9 @@ type Session struct {
 	CSRF      string    `json:"csrf"`
 	// Via is "sso" for a sign-in through the single sign-on provider.
 	Via string `json:"via,omitempty"`
+	// Link is a single sign-on account to tie to the user once this
+	// sign-in passes DNServ's own second step.
+	Link string `json:"link,omitempty"`
 }
 
 // Sessions are local to the node for now; step 2 replicates them so a
@@ -76,10 +79,20 @@ func (s *Sessions) Create(userID, stage, ip, ua string) (string, *Session) {
 
 // CreateVia is Create for a session that records how it signed in.
 func (s *Sessions) CreateVia(userID, stage, ip, ua, via string) (string, *Session) {
+	return s.create(userID, stage, ip, ua, via, "")
+}
+
+// CreateSSO starts a single sign-on session; link, when set, is the
+// provider account to tie to the user after DNServ's second step.
+func (s *Sessions) CreateSSO(userID, stage, ip, ua, link string) (string, *Session) {
+	return s.create(userID, stage, ip, ua, "sso", link)
+}
+
+func (s *Sessions) create(userID, stage, ip, ua, via, link string) (string, *Session) {
 	token := RandomID(32)
 	now := s.now()
 	x := &Session{ID: RandomID(9), Hash: HashToken(token), UserID: userID, Stage: stage,
-		Created: now, LastSeen: now, IP: ip, UserAgent: truncate(ua, 200), CSRF: RandomID(18), Via: via}
+		Created: now, LastSeen: now, IP: ip, UserAgent: truncate(ua, 200), CSRF: RandomID(18), Via: via, Link: link}
 	s.mu.Lock()
 	s.byID[x.Hash] = x
 	s.dirty = true
@@ -193,7 +206,7 @@ func (s *Sessions) List(userID string) []Session {
 	for _, x := range s.byID {
 		if userID == "" || x.UserID == userID {
 			cp := *x
-			cp.Hash, cp.CSRF = "", ""
+			cp.Hash, cp.CSRF, cp.Link = "", "", ""
 			out = append(out, cp)
 		}
 	}

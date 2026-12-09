@@ -142,3 +142,21 @@ func TestThrottle(t *testing.T) {
 		t.Fatal("still blocked after success")
 	}
 }
+
+// A stored hash asking for far more work or memory than DNServ uses is
+// refused rather than run.
+func TestVerifyPasswordCostLimits(t *testing.T) {
+	for _, h := range []string{
+		"$argon2id$v=19$m=4194304,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",
+		"$argon2id$v=19$m=19456,t=1000,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",
+		"$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGk",
+	} {
+		if VerifyPassword(h, "x") {
+			t.Fatalf("accepted %s", h)
+		}
+	}
+	h, _ := HashPassword("plum orchard 42 sky")
+	if !VerifyPassword(h, "plum orchard 42 sky") {
+		t.Fatal("normal hash refused")
+	}
+}

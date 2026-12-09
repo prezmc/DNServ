@@ -762,3 +762,4 @@ details.rep-dev[open] > summary::before { transform: rotate(90deg); }
   .shell { display: block; background: none; }
   details.rep-dev { break-inside: avoid; box-shadow: none; }
 }
+.rep-actions { margin-top: .55rem; }
