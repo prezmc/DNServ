@@ -768,7 +768,12 @@ async function setupBasics() {
       h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save and finish'), h('button', { type: 'button', onclick: setupDone }, 'Skip')),
     ], async (f) => {
       const usage = f.querySelector('input[name=usage]:checked');
-      if (usage) await api('PUT', '/usage', { send: usage.value === 'yes' });
+      // Keep a default "yes" as the default (its first day stays quiet);
+      // only write a real change.
+      if (usage) {
+        const cur = await api('GET', '/usage').catch(() => ({}));
+        if ((usage.value === 'yes') !== (cur.choice === 'yes')) await api('PUT', '/usage', { send: usage.value === 'yes' });
+      }
       const mode = f.querySelector('input[name=mode]:checked').value;
       const patch = { upstream_mode: mode };
       const p = val(f, 'provider');
@@ -803,19 +808,20 @@ function usagePreview() {
   } }, h('summary', {}, 'See exactly what would be sent'), box);
 }
 
-// usageAsk is the setup wizard's question: two equal choices, neither
-// picked, and the form won't save until one is.
+// usageAsk is the setup wizard's question. New installs start with the
+// summary on, so "Send" is already picked; "No thanks" turns it off before
+// anything goes out (nothing is sent in the first day).
 function usageAsk() {
-  const opt = (value, title, note) => h('label', { class: 'choice' },
-    h('input', { type: 'radio', name: 'usage', value, required: true }),
+  const opt = (value, title, note, checked) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name: 'usage', value, checked }),
     h('span', {}, h('b', {}, title), h('span', { class: 'muted small' }, ' ' + note)));
   return h('div', {},
     h('h2', { class: 'mt' }, 'Help improve DNServ'),
     h('p', { class: 'muted' }, USAGE_WHAT, ' ', h('a', { href: USAGE_DOC, target: '_blank', rel: 'noopener' }, 'Every field, and where it goes')),
     h('div', { class: 'choices', role: 'radiogroup', 'aria-label': 'Weekly usage summary' },
-      opt('yes', 'Send a weekly summary', 'Helps us see how many people run DNServ and how well it works.'),
-      opt('no', 'No thanks', 'Nothing is sent.')),
-    h('p', { class: 'muted small' }, 'Pick one to continue. You can change it any time under System → General.'),
+      opt('yes', 'Send a weekly summary', 'On by default. Helps us see how many people run DNServ and how well it works.', true),
+      opt('no', 'No thanks', 'Turns it off. Nothing is sent.', false)),
+    h('p', { class: 'muted small' }, 'Nothing is sent during the first day, and you can turn it off any time under System → General.'),
     usagePreview());
 }
 
@@ -891,7 +897,8 @@ async function usageCard() {
     try { await api('PUT', '/usage', { send }); toast(send ? 'Weekly summary turned on. Thank you!' : 'Weekly summary turned off. Nothing more is sent.'); route(); } catch (e) { toast(e.message, 'err'); }
   };
   const state = u.off ? h('p', {}, h('span', { class: 'badge' }, 'Off on this server'), ' ', h('span', { class: 'muted small' }, 'DNSERV_USAGE_REPORT=off is set, so this server never sends it.'))
-    : u.choice === 'yes' ? h('p', {}, h('span', { class: 'badge ok' }, 'On'), ' ', h('span', { class: 'muted small' }, u.sent_at ? 'Last sent ' + ago(u.sent_at) + '.' : 'The first one goes out within the hour.'))
+    : u.choice === 'yes' ? h('p', {}, h('span', { class: 'badge ok' }, u.default ? 'On by default' : 'On'), ' ', h('span', { class: 'muted small' },
+      u.sent_at ? 'Last sent ' + ago(u.sent_at) + '.' : u.starts_at ? 'Nothing is sent before ' + new Date(u.starts_at).toLocaleString() + '. Turn it off below if you\u2019d rather not.' : 'The first one goes out within the hour.'))
     : u.choice === 'no' ? h('p', {}, h('span', { class: 'badge' }, 'Off'), ' ', h('span', { class: 'muted small' }, 'Nothing is sent.'))
     : h('p', {}, h('span', { class: 'badge warn' }, u.ask_again ? 'Needs another look' : 'Not decided'), ' ', h('span', { class: 'muted small' }, u.ask_again ? 'This version\u2019s summary holds more than the one you agreed to, so it isn\u2019t sent until you say yes again.' : 'Nothing is sent until you say yes.'));
   return h('div', { class: 'card' },

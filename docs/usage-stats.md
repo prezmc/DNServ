@@ -1,10 +1,15 @@
 # Usage stats
 
 DNServ can send its developers a short anonymous summary once a week, so
-we can see how many people run it and how well it works. **It is off until
-an admin says yes.** The setup wizard asks with two equal choices, neither
-picked, and you can change your answer any time under **System → General → Weekly
-usage summary**.
+we can see how many people run it and how well it works. **New installs
+start with it on, and it's easy to turn off.** The setup wizard shows the
+choice with **Send a weekly summary** already picked; pick **No thanks** to
+turn it off. Nothing is sent during a new install's first day, so there is
+time to decide. Change your answer any time under **System → General →
+Weekly usage summary**.
+
+Servers set up before this default existed keep whatever their admin chose.
+If nobody chose, they stay off until an admin says yes.
 
 ![Weekly usage summary in Settings](images/usage-card.png)
 
@@ -57,9 +62,11 @@ repository. It:
 
 ## Turning it off
 
+- **In the setup wizard, pick No thanks.** Nothing is ever sent.
 - **System → General → Weekly usage summary > Turn off.** Nothing more is sent.
 - Or set `DNSERV_USAGE_REPORT=off` in a server's `.env`: that server never
-  sends it, whatever the setting says.
+  sends it, whatever the setting says. Good for scripted installs that
+  never open the wizard.
 
 Turning it on or off, and each summary sent, is in the audit log.
 

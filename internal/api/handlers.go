@@ -15,6 +15,7 @@ import (
 	"github.com/prezmc/dnserv/internal/config"
 	"github.com/prezmc/dnserv/internal/filter"
 	"github.com/prezmc/dnserv/internal/store"
+	"github.com/prezmc/dnserv/internal/usage"
 	"rsc.io/qr"
 )
 
@@ -67,6 +68,11 @@ func (a *API) postSetup(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.apply(w, store.NewCommand(store.OpUserCreate, "setup", store.UserCreate{ID: id, Username: req.Username, Role: store.RoleAdmin, PasswordHash: hash})); !ok {
 		return
 	}
+	// A new install starts with the weekly usage summary on. The wizard
+	// shows it ticked and Settings can turn it off; nothing is sent for
+	// the first day (store.UsageGrace).
+	// If this fails the install just stays undecided, which sends nothing.
+	_, _ = a.Store.Apply(a.stamp(store.NewCommand(store.OpUsageChoice, "setup", store.UsageChoice{Send: true, Schema: usage.Schema, Default: true})))
 	a.setupCode = ""
 	token, s := a.Sessions.Create(id, auth.StageEnroll, ip, r.UserAgent())
 	a.setCookie(w, r, token, auth.PendingTTL)

@@ -44,7 +44,7 @@ Open `http://<server>:8080`, enter the setup code, and follow the wizard:
 | | |
 |---|---|
 | <img src="docs/images/setup-code.png" alt="Enter the setup code" width="420"><br>**1.** Enter the code from the log | <img src="docs/images/setup-mfa.png" alt="Set up two-factor sign-in" width="420"><br>**2.** Create your account and scan the QR code |
-| <img src="docs/images/setup-basics.png" alt="Pick upstream and blocklists" width="420"><br>**3.** Pick your blocklists, how lookups leave your network, and whether to send a weekly usage summary | <img src="docs/images/setup-done.png" alt="Setup finished" width="420"><br>**4.** Point your router's DHCP DNS at the server |
+| <img src="docs/images/setup-basics.png" alt="Pick upstream and blocklists" width="420"><br>**3.** Pick your blocklists, how lookups leave your network, and whether to keep the weekly anonymous usage summary on (it is by default) | <img src="docs/images/setup-done.png" alt="Setup finished" width="420"><br>**4.** Point your router's DHCP DNS at the server |
 
 Is port 53 already in use? See [Installing](docs/install.md) for systemd-resolved and other notes.
 
@@ -93,7 +93,7 @@ Then add the second server as your router's second DNS server. For a trusted cer
 | [Admin API](docs/api.md) | Endpoints, tokens, permissions, account recovery |
 | [Performance](docs/performance.md) | Benchmarks and the `dnsbench` load tester |
 | [Development](docs/development.md) | Building, tests and roadmap |
-| [Usage stats](docs/usage-stats.md) | The opt-in weekly anonymous summary: every field, where it goes, how to turn it off |
+| [Usage stats](docs/usage-stats.md) | The weekly anonymous summary (on by default): every field, where it goes, how to turn it off |
 | [Testing](docs/testing.md) | Test layers, browser tests, the feature checklist and security scans |
 
 ## License

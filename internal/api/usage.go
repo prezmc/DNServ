@@ -25,6 +25,10 @@ type usageView struct {
 	// look again.
 	Choice   string `json:"choice"`
 	AskAgain bool   `json:"ask_again,omitempty"`
+	// Default: on because new installs start that way, not because an
+	// admin said so. StartsAt is when the first summary may go out.
+	Default  bool       `json:"default,omitempty"`
+	StartsAt *time.Time `json:"starts_at,omitempty"`
 	// Off: DNSERV_USAGE_REPORT=off on this server stops it whatever the
 	// choice.
 	Off      bool            `json:"off,omitempty"`
@@ -47,6 +51,12 @@ func (a *API) getUsage(w http.ResponseWriter, r *http.Request, p *Principal) {
 	}
 	if !u.At.IsZero() {
 		v.At = &u.At
+	}
+	if v.Choice == "yes" && u.Default {
+		v.Default = true
+		if t := u.At.Add(store.UsageGrace); a.now().Before(t) {
+			v.StartsAt = &t
+		}
 	}
 	if !u.SentAt.IsZero() {
 		v.SentAt = &u.SentAt

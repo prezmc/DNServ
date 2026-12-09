@@ -133,6 +133,9 @@ const (
 type UsageChoice struct {
 	Send   bool `json:"send"`
 	Schema int  `json:"schema,omitempty"`
+	// Default is a new install turning the summary on by default. It
+	// never overrides a choice already made.
+	Default bool `json:"default,omitempty"`
 }
 
 // UsageSent records the summary the leader sent for a week.
@@ -890,6 +893,14 @@ func apply(st *State, c Command) (any, *AuditEntry, error) {
 			return nil, nil, err
 		}
 		before := st.Usage
+		if d.Default {
+			if before.Choice != "" || !d.Send {
+				return nil, nil, nil
+			}
+			st.Usage.Choice, st.Usage.By, st.Usage.At, st.Usage.Schema, st.Usage.Default = "yes", c.Actor, c.Time, d.Schema, true
+			return nil, audit("weekly anonymous usage summary on by default for a new install", "", "yes"), nil
+		}
+		st.Usage.Default = false
 		st.Usage.Choice, st.Usage.By, st.Usage.At, st.Usage.Schema = "no", c.Actor, c.Time, 0
 		if d.Send {
 			st.Usage.Choice, st.Usage.Schema = "yes", d.Schema
