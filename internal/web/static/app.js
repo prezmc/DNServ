@@ -952,6 +952,7 @@ const ROUTES = [
   { path: 'traffic', title: 'Traffic map', page: trafficPage, show: () => can('dashboard.view'), group: 'Activity' },
   { path: 'security', title: 'Security', page: securityPage, show: () => can('dashboard.view'), group: 'Activity' },
   { path: 'performance', title: 'Performance', page: performancePage, show: () => can('dashboard.view'), group: 'Activity' },
+  { path: 'reports', title: 'Device reports', page: reportsPage, show: () => can('querylog.view'), group: 'Activity' },
   { path: 'blocklists', title: 'Blocklists', page: settingsPage('blocklists'), show: () => can('lists.manage'), group: 'Filtering' },
   { path: 'services', title: 'Blocked services', page: settingsPage('services'), show: () => can('lists.manage'), group: 'Filtering' },
   { path: 'rules', title: 'Custom rules', page: settingsPage('rules'), show: () => can('rules.edit'), group: 'Filtering' },
@@ -1023,6 +1024,7 @@ const NAV_ICONS = {
   devices: 'M3 5h18v11H3zM8 20h8M12 16v4',
   analytics: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   performance: 'M13 3 4 14h7l-1 7 9-11h-7z',
+  reports: 'M6 3h9l4 4v14H6zM15 3v4h4M9 17v-3M12 17v-6M15 17v-4',
   security: 'M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6zM12 8v5M12 16v.5',
   traffic: 'M3 6h3M3 18h3M6 6c6 0 6 6 12 6M6 18c6 0 6-6 12-6M18 12h3',
   queries: 'M4 6h16M4 12h16M4 18h10',
@@ -3917,6 +3919,172 @@ async function deviceProfile(box, device, label, range) {
           h('td', {}, h('button', { class: 'link mono', type: 'button', onclick: () => domainDialog(x.name, '24h') }, x.name), ' ', h('span', { class: 'badge' }, fmtEvery(x.period)), x.blocked ? h('span', { class: 'muted small' }, ' blocked') : null),
           h('td', { class: 'num' }, fmtNum(x.n)), h('td', { class: 'nowrap' }, domainButton(x.name, x.now)))))))),
     h('p', { class: 'muted small' }, 'Shares are of this device’s allowed lookups. Kinds of service and companies come from the domain catalog, so lesser-known sites aren’t counted there.'));
+}
+
+// ---------- device reports ----------
+
+const REPORT_LEVELS = { high: 'Needs a look', medium: 'Worth a look', info: 'Notes', '': 'Nothing concerning' };
+
+// reportsPage lists the weekly and monthly device reports the servers
+// make in the background, and shows one: per device, what it did and
+// anything worth a look.
+async function reportsPage(main) {
+  const params = hashParams();
+  const head = h('div', { class: 'page-head' }, h('h1', {}, 'Device reports'), h('span', { class: 'grow' }));
+  const setBox = h('div'), body = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
+  fill(main, head, setBox, body);
+  let info;
+  try { info = await api('GET', '/reports'); } catch (e) { fill(body, msg('err', e.message)); return; }
+  const reports = info.reports || [];
+  const on = info.weekly || info.monthly;
+  // The settings: admins switch reports on; others see what is on.
+  const when = (k) => new Date(info.next[k]).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const toggle = (k, label) => h('label', { class: 'svc-tile' }, h('input', { type: 'checkbox', checked: info[k], disabled: !isAdmin(), onchange: async (ev) => {
+    const next = { weekly: info.weekly, monthly: info.monthly, [k]: ev.target.checked };
+    try {
+      await api('PATCH', '/settings', { reports: next });
+      toast(ev.target.checked ? label + ' reports on. The last full ' + (k === 'weekly' ? 'week' : 'month') + '’s report is made within a few minutes.' : label + ' reports off. Saved reports are kept.');
+      route();
+    } catch (e) { ev.target.checked = !ev.target.checked; toast(e.message, 'err'); }
+  } }), ' ', label, info[k] ? h('span', { class: 'muted small' }, ' · next ' + when(k)) : null);
+  fill(setBox, h('details', { class: 'card rep-settings', open: !on || !reports.length },
+    h('summary', {}, 'Automatic reports ', h('span', { class: 'pill ' + (on ? 'ok' : '') }, on ? [info.weekly ? 'Weekly' : '', info.weekly && info.monthly ? ' + ' : '', info.monthly ? 'Monthly' : ''] : 'Off')),
+    h('p', { class: 'muted small' }, 'Once a week (Monday to Sunday) or once a month, every server sums up what each device did and flags anything worth a look: risky domains, blocked apps it kept trying, sudden jumps in activity, new devices and new sites. Reports are made in the background from the saved history, never while answering lookups, and stay on your servers (the last 26 weekly and 24 monthly). Times are in ', info.zone, '.'),
+    h('div', { class: 'row' }, toggle('weekly', 'Weekly'), toggle('monthly', 'Monthly')),
+    isAdmin() ? null : h('p', { class: 'muted small' }, 'Only an admin can turn reports on or off.')));
+  // The picker: saved reports, and the current period so far.
+  const opts = reports.map(r => ({ key: r.id, label: reportTitle(r) + (r.attention ? ' · ' + plural(r.attention, 'device needs', 'devices need') + ' a look' : '') }));
+  opts.push({ key: 'preview:weekly', label: 'This week so far' }, { key: 'preview:monthly', label: 'This month so far' });
+  let cur = params.get('id') || (reports.length ? reports[0].id : 'preview:weekly');
+  if (!opts.some(o => o.key === cur)) cur = opts[0].key;
+  const pick = h('select', { 'aria-label': 'Report', class: 'rep-pick', onchange: (ev) => { cur = ev.target.value; history.replaceState(null, '', '#/reports?id=' + encodeURIComponent(cur)); shownHash = location.hash; load(); } },
+    opts.map(o => h('option', { value: o.key, selected: o.key === cur }, o.label)));
+  head.append(pick, h('button', { type: 'button', class: 'no-print', title: 'Print the report, or save it as a PDF', onclick: () => { body.querySelectorAll('details.rep-dev').forEach(d => { d.open = true; }); window.print(); } }, 'Print'));
+  async function load() {
+    fill(body, h('p', { class: 'muted' }, cur.startsWith('preview:') ? 'Adding up the period so far…' : 'Loading…'));
+    let rep;
+    try {
+      rep = cur.startsWith('preview:') ? await api('GET', '/reports/preview?kind=' + cur.slice(8)) : await api('GET', '/reports/' + encodeURIComponent(cur));
+    } catch (e) { fill(body, msg('err', e.message)); return; }
+    reportView(body, rep);
+  }
+  await load();
+}
+
+function fmtDay(d) { return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); }
+
+function reportTitle(r) {
+  const from = new Date(r.from), to = new Date(new Date(r.to).getTime() - 1000);
+  if (r.kind === 'monthly') return from.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const d = (x, y) => x.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y ? { year: 'numeric' } : {}) });
+  return 'Week of ' + d(from) + ' – ' + d(to, true);
+}
+
+function reportView(box, rep) {
+  const devs = rep.devices || [];
+  const range = rep.kind === 'monthly' ? '30d' : '7d';
+  const quietNote = rep.more ? h('p', { class: 'muted small' }, plural(rep.more, 'quieter device is', 'quieter devices are') + ' left out.') : null;
+  let only = rep.attention > 0, q = '';
+  const list = h('div', { class: 'rep-list' });
+  const draw = () => {
+    let shown = only ? devs.filter(d => d.level === 'high' || d.level === 'medium') : devs;
+    if (q) shown = shown.map(d => ({ d, s: fuzzyFind(q, [d.name, d.group, ...(d.addrs || [])]) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).map(x => x.d);
+    fill(list, shown.length ? shown.map(d => reportDevice(d, rep, range, only)) : h('p', { class: 'muted' }, q ? 'No device matches.' : 'No devices.'));
+  };
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Devices to show' },
+    h('button', { type: 'button', 'aria-pressed': String(only), onclick: (ev) => { only = true; ev.currentTarget.nextSibling.setAttribute('aria-pressed', 'false'); ev.currentTarget.setAttribute('aria-pressed', 'true'); draw(); } }, 'Need a look (' + rep.attention + ')'),
+    h('button', { type: 'button', 'aria-pressed': String(!only), onclick: (ev) => { only = false; ev.currentTarget.previousSibling.setAttribute('aria-pressed', 'false'); ev.currentTarget.setAttribute('aria-pressed', 'true'); draw(); } }, 'All devices (' + devs.length + ')'));
+  const search = h('input', { type: 'search', placeholder: 'Find a device', 'aria-label': 'Find a device', oninput: (ev) => { q = ev.target.value.trim(); draw(); } });
+  const tile = (label, value, sub, tone) => { const t = h('div', { class: 'tile' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub ? h('div', { class: 'sub muted' }, sub) : null); if (tone) t.style.setProperty('--tone', tone); return t; };
+  const from = new Date(rep.from), to = new Date(rep.to);
+  fill(box,
+    h('div', { class: 'card rep-head' },
+      h('h2', {}, reportTitle(rep), rep.preview ? h('span', { class: 'badge accent' }, 'so far') : null),
+      h('p', { class: 'muted small' }, fmtDay(from), ' to ', fmtDay(new Date(to.getTime() - 1000)), ' · times in ', rep.zone,
+        rep.preview ? ' · added up just now, not saved' : ' · made ' + fmtTime(rep.generated)),
+      coverage(rep.nodes),
+      rep.compared ? null : h('p', { class: 'muted small' }, 'History before this period is too short to compare with, so “usual activity” and “new sites” are left out.')),
+    h('div', { class: 'grid' },
+      tile('Devices', fmtNum(devs.length + (rep.more || 0))),
+      tile('Need a look', fmtNum(rep.attention), rep.attention ? 'see below' : 'nothing concerning', rep.attention ? 'var(--bad)' : 'var(--ok)'),
+      tile('Lookups', fmtNum(rep.lookups)),
+      tile('Blocked', rep.lookups ? fmtPct(rep.blocked / rep.lookups) : '—', fmtNum(rep.blocked) + ' lookups', 'var(--s-blocked)')),
+    !devs.length ? h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No lookups in this period.')) : [
+      h('div', { class: 'row rep-tools no-print' }, rep.attention ? seg : null, search),
+      list, quietNote]);
+  draw();
+}
+
+// reportDevice is one device's section of a report.
+function reportDevice(d, rep, range, open) {
+  const allowed = d.lookups - d.blocked;
+  const change = d.usual ? d.per_day / d.usual : 0;
+  const lvl = d.level || '';
+  const shareList = (title, rows, total, opts) => {
+    const most = rows.length ? rows[0].n : 0;
+    return h('div', {}, h('h3', {}, title), !rows.length ? h('p', { class: 'muted small' }, opts.empty) :
+      h('table', { class: 'top' }, h('tbody', {}, rows.map(r => h('tr', {},
+        h('td', {}, opts.domain && r.domain ? h('button', { class: 'link', type: 'button', title: 'Busiest: ' + r.domain, onclick: () => domainDialog(r.domain, range) }, r.name) : r.name,
+          opts.cat && r.category && r.category !== 'Other' ? h('span', { class: 'muted small' }, ' · ' + r.category) : null,
+          bar(r.n, most, opts.blocked)),
+        h('td', { class: 'num' }, opts.pct ? fmtPct(r.n / (total || 1)) : fmtNum(r.n)))))));
+  };
+  const concerns = (d.concerns || []).map(c => h('li', { class: 'rep-concern lv-' + c.level },
+    h('b', {}, c.title), c.detail ? h('span', { class: 'muted' }, ' ', c.detail) : null,
+    c.names && c.names.length ? h('div', { class: 'rep-names' }, c.names.map(n => h('button', { type: 'button', class: 'link mono', onclick: () => domainDialog(n, range) }, n))) : null));
+  const links = can('querylog.view') ? h('div', { class: 'row small no-print' },
+    h('a', { href: '#/queries?' + new URLSearchParams({ client: d.key, range }) }, 'Query log'),
+    h('a', { href: '#/traffic?' + new URLSearchParams({ device: d.key, range }) }, 'Traffic map')) : null;
+  return h('details', { class: 'card rep-dev lv-' + (lvl || 'none'), open: open && (lvl === 'high' || lvl === 'medium') },
+    h('summary', {},
+      h('span', { class: 'rep-name' }, d.name, d.group ? h('span', { class: 'muted small' }, ' · ' + d.group) : null,
+        d.name !== d.key && d.addrs && d.addrs.length ? h('span', { class: 'muted small mono' }, ' ' + d.addrs.slice(0, 2).join(', ')) : null),
+      h('span', { class: 'grow' }),
+      h('span', { class: 'rep-sum muted small' }, fmtNum(d.lookups) + ' lookups · ' + fmtPct(d.lookups ? d.blocked / d.lookups : 0) + ' blocked',
+        change >= 1.5 || (change && change <= 0.5) ? h('span', { class: change >= 1.5 ? 'rep-up' : '' }, ' · ' + change.toFixed(1) + '× usual') : null),
+      h('span', { class: 'pill rep-lv ' + ({ high: 'bad', medium: 'warn', info: '', '': 'ok' })[lvl] }, REPORT_LEVELS[lvl])),
+    concerns.length ? h('ul', { class: 'rep-concerns' }, concerns) : h('p', { class: 'muted small' }, 'Nothing concerning this period.'),
+    h('div', { class: 'dp-stats' },
+      h('div', { class: 'dp-stat' }, h('b', {}, fmtNum(Math.round(d.per_day))), h('span', { class: 'muted small' }, 'lookups a day')),
+      d.usual ? h('div', { class: 'dp-stat' }, h('b', {}, fmtNum(Math.round(d.usual))), h('span', { class: 'muted small' }, 'usual a day')) : null,
+      h('div', { class: 'dp-stat' }, h('b', {}, d.active_days + ' / ' + (d.days || []).length), h('span', { class: 'muted small' }, 'days active')),
+      h('div', { class: 'dp-stat' }, h('b', {}, fmtNum(d.domains)), h('span', { class: 'muted small' }, 'domains')),
+      d.new_count ? h('div', { class: 'dp-stat' }, h('b', {}, fmtNum(d.new_count)), h('span', { class: 'muted small' }, 'new sites')) : null),
+    h('div', { class: 'rep-charts' },
+      h('div', {}, h('h3', {}, 'Time of day'), hourBars(d.hours)),
+      (d.days || []).length > 1 ? h('div', {}, h('h3', {}, 'Each day'), dayBars(d.days, rep)) : null),
+    h('div', { class: 'dp-grid' },
+      shareList('What it’s used for', d.categories || [], allowed, { pct: true, empty: 'Nothing known yet.' }),
+      shareList('Top apps and sites', d.services || [], allowed, { pct: true, domain: true, cat: true, empty: 'No allowed lookups.' }),
+      shareList('Most blocked', d.top_blocked || [], d.blocked, { domain: true, blocked: true, empty: 'Nothing blocked.' }),
+      (d.risky || []).length ? h('div', {}, h('h3', {}, 'Risky lookups'), h('table', { class: 'top' }, h('tbody', {}, d.risky.map(r => h('tr', {},
+        h('td', {}, h('button', { class: 'link mono', type: 'button', onclick: () => domainDialog(r.name, range) }, r.name), ' ', riskBadge(r.risk),
+          r.dismissed ? h('span', { class: 'muted small' }, ' set aside') : null,
+          h('div', { class: 'small muted' }, (r.risk.reasons || []).join(' · '))),
+        h('td', { class: 'num' }, fmtNum(r.n), r.blocked ? h('div', { class: 'muted small' }, r.blocked === r.n ? 'all blocked' : fmtNum(r.blocked) + ' blocked') : null)))))) : null,
+      (d.new || []).length ? shareList('New sites', d.new, 0, { domain: true, cat: true, empty: '' }) : null),
+    links);
+}
+
+// hourBars is lookups by hour of day, midnight to midnight.
+function hourBars(hours) {
+  const max = Math.max(1, ...hours), W = 240, H = 48, bw = W / 24;
+  return svg('svg', { viewBox: '0 0 ' + W + ' ' + (H + 12), class: 'rep-bars', role: 'img', 'aria-label': 'Lookups by hour of day' },
+    hours.map((n, i) => svg('rect', { x: (i * bw + 1).toFixed(1), y: (H - H * n / max).toFixed(1), width: (bw - 2).toFixed(1), height: Math.max(n ? 1 : 0, H * n / max).toFixed(1), class: i < 5 ? 'night' : '' },
+      svg('title', {}, String(i).padStart(2, '0') + ':00 · ' + fmtNum(n) + ' lookups'))),
+    [0, 6, 12, 18].map(i => svg('text', { x: (i * bw + 1).toFixed(1), y: H + 10 }, String(i).padStart(2, '0'))));
+}
+
+// dayBars is lookups on each day of the period.
+function dayBars(days, rep) {
+  const max = Math.max(1, ...days), n = days.length, W = 240, H = 48, bw = W / n;
+  const from = new Date(rep.from);
+  const label = (i) => { const x = new Date(from); x.setDate(x.getDate() + i); return x; };
+  const marks = n <= 7 ? days.map((_, i) => i) : [0, 7, 14, 21, 28].filter(i => i < n);
+  return svg('svg', { viewBox: '0 0 ' + W + ' ' + (H + 12), class: 'rep-bars', role: 'img', 'aria-label': 'Lookups each day' },
+    days.map((v, i) => svg('rect', { x: (i * bw + 1).toFixed(1), y: (H - H * v / max).toFixed(1), width: Math.max(1, bw - 2).toFixed(1), height: Math.max(v ? 1 : 0, H * v / max).toFixed(1) },
+      svg('title', {}, label(i).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + fmtNum(v) + ' lookups'))),
+    marks.map(i => svg('text', { x: (i * bw + 1).toFixed(1), y: H + 10 }, n <= 7 ? label(i).toLocaleDateString(undefined, { weekday: 'narrow' }) : String(label(i).getDate()))));
 }
 
 // ---------- performance ----------

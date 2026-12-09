@@ -374,6 +374,12 @@ func run() error {
 	}
 	go geoDB.Run(ctx)
 	cl.Handle(api.PeerAnalytics, adm.PeerHandler)
+	// Weekly and monthly device reports (when an admin turned them on),
+	// made in the background from history.
+	if hist != nil {
+		adm.ReportsDir = filepath.Join(cfg.DataDir, "reports")
+		go adm.RunReports(ctx)
+	}
 	adm.CheckDomain = engine.Lookup
 	adm.AlsoOn = engine.AlsoOn
 	// Query export (syslog, HTTP): every node sends its own queries.
@@ -443,6 +449,12 @@ func run() error {
 		clearHist := func(ctx context.Context, what string) error {
 			cctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
+			if what == "history" {
+				// Reports are made from history: they go with it.
+				if err := adm.ClearReports(); err != nil {
+					return err
+				}
+			}
 			return hist.Clear(cctx, what)
 		}
 		cl.Handle(peerHistoryClear, func(ctx context.Context, body json.RawMessage) (any, error) {

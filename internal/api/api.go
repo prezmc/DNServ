@@ -103,6 +103,10 @@ type API struct {
 	// Usage sends the weekly anonymous usage summary when an admin
 	// agreed (nil: unavailable, as in tests).
 	Usage *usage.Sender
+	// ReportsDir is where this server keeps its device reports (empty:
+	// reports are off, as in tests that don't set it).
+	ReportsDir string
+	reports    reportsState
 	// smbDial is used to reach network shares (nil: a plain dialer; tests
 	// set it).
 	smbDial func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -240,6 +244,7 @@ func (a *API) Handler() http.Handler {
 	a.clusterRoutes(m)
 	a.backupRoutes(m)
 	a.analyticsRoutes(m)
+	a.reportRoutes(m)
 	a.exportRoutes(m)
 	a.importRoutes(m)
 

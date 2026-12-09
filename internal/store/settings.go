@@ -44,6 +44,8 @@ type Settings struct {
 	TrustedDomains *[]string `json:"trusted_domains,omitempty"`
 	// RiskScoring replaces the whole scoring when set.
 	RiskScoring *config.RiskScoring `json:"risk_scoring,omitempty"`
+	// Reports turns the weekly and monthly device reports on or off.
+	Reports *config.ReportsConfig `json:"reports,omitempty"`
 }
 
 // Overlay returns base with every set field replaced.
@@ -135,6 +137,9 @@ func (s Settings) Overlay(base config.Config) config.Config {
 	}
 	if s.RiskScoring != nil {
 		c.Analytics.Scoring = s.RiskScoring.Normalized()
+	}
+	if s.Reports != nil {
+		c.Analytics.Reports = *s.Reports
 	}
 	return c
 }
@@ -228,6 +233,9 @@ func (s *Settings) Merge(p Settings) {
 	if p.RiskScoring != nil {
 		s.RiskScoring = p.RiskScoring
 	}
+	if p.Reports != nil {
+		s.Reports = p.Reports
+	}
 }
 
 // Touches reports which permission areas a patch changes.
@@ -242,5 +250,8 @@ func (p Settings) Touches() (upstream, network, lists, rules bool) {
 }
 
 // TouchesHistory reports whether a patch changes how long query history is
-// kept (an admin decision, since it is about privacy).
-func (p Settings) TouchesHistory() bool { return p.HistoryDays != nil || p.StatsDays != nil }
+// kept or the device reports made from it (admin decisions, since they
+// are about privacy).
+func (p Settings) TouchesHistory() bool {
+	return p.HistoryDays != nil || p.StatsDays != nil || p.Reports != nil
+}

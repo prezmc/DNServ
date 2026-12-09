@@ -133,7 +133,7 @@ step('DNS answers through the fake upstream', async () => {
 });
 
 step('every page opens without errors', async () => {
-  const pages = [['', 'Dashboard'], ['devices', 'Devices & groups'], ['analytics', 'Analytics'], ['performance', 'Performance'], ['traffic', 'Traffic map'], ['security', 'Security'], ['queries', 'Query log'],
+  const pages = [['', 'Dashboard'], ['devices', 'Devices & groups'], ['analytics', 'Analytics'], ['performance', 'Performance'], ['traffic', 'Traffic map'], ['security', 'Security'], ['reports', 'Device reports'], ['queries', 'Query log'],
     ['blocklists', 'Blocklists'], ['services', 'Blocked services'], ['rules', 'Custom rules'], ['upstream', 'Upstream & cache'], ['risk', 'Risk scoring'], ['general', 'General'],
     ['names', 'Local names'], ['settings', 'Settings'], ['users', 'Users'], ['cluster', 'Servers'], ['backups', 'Backups & restore'], ['updates', 'Updates'],
     ['import', 'Import from AdGuard Home'], ['audit', 'Audit log'], ['account', 'Your account']];
