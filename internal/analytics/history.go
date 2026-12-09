@@ -172,7 +172,7 @@ func Open(path string, node func() string, days, statsDays int, log *slog.Logger
 		db.Close()
 		return nil, fmt.Errorf("history: %w", err)
 	}
-	if _, err := db.Exec(perfSchema); err != nil {
+	if _, err := db.Exec(perfSchema + hostSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("history: %w", err)
 	}
@@ -300,7 +300,7 @@ func (s *Store) Clear(ctx context.Context, what string) error {
 }
 
 func (s *Store) clear(what string) error {
-	tables := []string{"perf", "upstream_perf"}
+	tables := []string{"perf", "upstream_perf", "host"}
 	if what == ClearAll {
 		tables = append(tables, "queries", "hourly", "hourly_up", "flagged", "caught", "name_cc")
 	}
@@ -348,6 +348,10 @@ func (s *Store) run() {
 		}
 		batch = batch[:0]
 	}
+	hostTick := time.NewTicker(hostEvery)
+	defer hostTick.Stop()
+	var host hostSampler
+	s.sampleHost(&host, time.Now())
 	// First clean-up shortly after start, then hourly.
 	first := time.NewTimer(30 * time.Second)
 	defer first.Stop()
@@ -362,6 +366,8 @@ func (s *Store) run() {
 			s.addUp(u)
 		case <-tick.C:
 			flush()
+		case <-hostTick.C:
+			s.sampleHost(&host, time.Now())
 		case c := <-s.clearReq:
 			// Write what is waiting first, so nothing recorded before the
 			// clear turns up after it.
@@ -759,6 +765,7 @@ func (s *Store) prune() {
 			removed += n
 		}
 	}
+	s.db.Exec(`DELETE FROM host WHERE t < ?`, pcut*slotSecs)
 	s.db.Exec(`DELETE FROM caught WHERE t < ?`, hcut*3600*1_000_000)
 	s.db.Exec(`DELETE FROM flagged WHERE t < ?`, hcut*3600*1_000_000)
 	// Countries go with the longest history kept.

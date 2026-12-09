@@ -104,6 +104,9 @@ type Anomaly struct {
 	// Node and Server are set for upstream anomalies.
 	Node   string `json:"node,omitempty"`
 	Server string `json:"server,omitempty"`
+	// SlowMs (slow lookups, slow upstream servers) is how long a lookup
+	// took to count as slow, for listing the lookups behind it.
+	SlowMs float64 `json:"slow_ms,omitempty"`
 }
 
 // PerfView is the performance page's data.
@@ -334,7 +337,7 @@ func anomalies(p *Perf, base []PerfPoint, step, baseStep int64) []Anomaly {
 				if haveLook {
 					d += fmt.Sprintf(" (usually %s)", fmtMs(usual))
 				}
-				add(Anomaly{T: pt.T, End: pt.T, Kind: "slow", Severity: sev, Title: "Slow lookups", Detail: d + "."})
+				add(Anomaly{T: pt.T, End: pt.T, Kind: "slow", Severity: sev, Title: "Slow lookups", Detail: d + ".", SlowMs: math.Round(limit)})
 			}
 		}
 		if pt.Failed >= minFailures && pt.All.N > 0 {
@@ -394,7 +397,7 @@ func anomalies(p *Perf, base []PerfPoint, step, baseStep int64) []Anomaly {
 			if usualAvg > 0 && pt.Stat.N >= minLookups && u.Usual.Stat.N >= 50 {
 				if avg := pt.Stat.Avg(); avg > math.Max(3*usualAvg, usualAvg+50) {
 					add(Anomaly{T: pt.T, End: pt.T, Kind: "upstream-slow", Severity: "warn", Node: u.Node, Server: u.Server, Title: "Upstream server slow",
-						Detail: fmt.Sprintf("Answered in %s on average (usually %s).", fmtMs(avg), fmtMs(usualAvg))})
+						Detail: fmt.Sprintf("Answered in %s on average (usually %s).", fmtMs(avg), fmtMs(usualAvg)), SlowMs: math.Round(math.Max(2*usualAvg, usualAvg+25))})
 				}
 			}
 		}

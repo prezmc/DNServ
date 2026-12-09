@@ -571,6 +571,14 @@ details.parts tr.total td { font-weight: 700; border-top: 1px solid currentColor
 .cache-reasons details { border-top: 1px solid var(--line); padding: .45rem 0; }
 .cache-reasons summary { cursor: pointer; }
 .cache-reasons .dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 3px; vertical-align: -1px; }
+/* slow lookups behind a Performance warning */
+dialog.wide.slow { width: min(920px, calc(100% - 2rem)); }
+dialog.slow select { width: auto; display: inline-block; margin: 0 .2rem; padding: .1rem .4rem; }
+.slow-rows { width: 100%; border-collapse: collapse; }
+.slow-rows th, .slow-rows td { padding: .35rem .5rem; vertical-align: top; text-align: left; border-top: 1px solid var(--line); }
+.slow-rows .num { text-align: right; font-variant-numeric: tabular-nums; }
+.slow-rows .link.mono { text-align: left; word-break: break-all; padding: 0; }
+.slow-rows .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 3px; }
 
 /* Device profile under the traffic map */
 .dev-profile { margin: .6rem 0; padding: .75rem; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--code) 40%, transparent); }

@@ -4160,7 +4160,7 @@ async function cacheReport(box, range, multi) {
   const fillCard = cacheFillCard(d.fill || [], d.cache);
   if (!total) { fill(box, fillCard); return; }
   const reasons = d.reasons.filter(x => x.n > 0);
-  const colors = { first: 'var(--s-4)', short: 'var(--s-blocked)', expired: 'var(--s-allowed)', early: 'var(--warn)', failed: 'var(--bad)', unknown: 'var(--muted)' };
+  const colors = MISS_COLORS;
   const strip = h('div', { class: 'cache-strip', role: 'img', 'aria-label': 'Cache hits and misses' },
     h('span', { class: 'seg-hit', title: 'From the cache: ' + fmtNum(d.hits) }, ''),
     reasons.map(x => h('span', { title: CACHE_REASONS[x.reason][0] + ': ' + fmtNum(x.n) }, '')));
@@ -4187,6 +4187,105 @@ async function cacheReport(box, range, multi) {
     h('p', { class: 'muted small' }, 'Each lookup that went upstream is compared with the same name’s earlier lookups on the same server. ',
       isAdmin() ? ['Cache settings are under ', h('a', { href: '#/upstream?card=cache' }, 'Upstream & cache'), '.'] : '')), fillCard);
   box.querySelectorAll('.cache-reasons summary .dot').forEach((dot, i) => { dot.style.background = colors[reasons[i].reason]; });
+}
+
+// MISS_COLORS match the cache report's strip.
+const MISS_COLORS = { first: 'var(--s-4)', short: 'var(--s-blocked)', expired: 'var(--s-allowed)', early: 'var(--warn)', failed: 'var(--bad)', unknown: 'var(--muted)' };
+
+// causeList shows what was checked for a slow spell: the likely causes
+// first, then what looked normal.
+function causeList(findings) {
+  if (!findings.length) return null;
+  const LEVELS = { likely: ['Likely', 'bad'], possible: ['Possible', 'warn'], fine: ['Normal', 'ok'], unknown: ['Unknown', ''] };
+  const item = (f) => h('li', {}, h('span', { class: 'badge ' + LEVELS[f.level][1] }, LEVELS[f.level][0]), ' ', h('b', {}, f.title),
+    f.detail ? h('div', { class: 'small muted' }, f.detail) : null);
+  const top = findings.filter(f => f.level === 'likely' || f.level === 'possible'), rest = findings.filter(f => !top.includes(f));
+  return h('div', { class: 'causes' },
+    h('h3', {}, 'Likely cause'),
+    top.length ? h('ul', { class: 'plain anomalies' }, top.map(item)) : h('p', { class: 'muted' }, 'Nothing stood out: upstream servers, the network and the machine all looked normal for that time.'),
+    rest.length ? h('details', { class: 'small', open: !top.length }, h('summary', {}, 'Also checked (', rest.length, ')'), h('ul', { class: 'plain anomalies' }, rest.map(item))) : null,
+    h('p', { class: 'muted small' }, 'Compared with the 7 days before, from each server’s upstream timings, cache answer times and machine load (sampled once a minute).'));
+}
+
+// slowDialog lists the lookups behind a "Slow lookups" or "Upstream server
+// slow" warning: what was slow, which devices asked, and why the cache
+// couldn't answer.
+async function slowDialog(a, step, multi) {
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Finding the slow lookups…'));
+  const d = dialog(a.server ? 'Slow answers from ' + upstreamLabel(a.server) : 'Slow lookups', [body, h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => d.close() }, 'Close'))]);
+  d.classList.add('wide', 'slow');
+  const from = a.t, to = a.end + step;
+  let minMs = a.slow_ms, client = '', clientName = '';
+  const load = async () => {
+    const u = new URLSearchParams({ from: String(from), to: String(to), min_ms: String(minMs) });
+    if (a.node) u.set('node', a.node);
+    if (a.server) u.set('server', a.server);
+    if (client) u.set('client', client);
+    let r;
+    try { r = await api('GET', '/analytics/slow?' + u); } catch (e) { fill(body, msg('err', e.message)); return; }
+    const when = bucketLabel(from, step, true) + (a.end !== a.t ? ' – ' + bucketLabel(to, step, true) : '');
+    const devName = (addr) => r.device_names[addr] || addr;
+    const devOf = (x) => x.label || x.key;
+    const at = (t) => new Date(t / 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const secs = (n) => n < 60 ? n + ' s' : n < 3600 ? Math.round(n / 60) + ' min' : fmtDur(n);
+    const why = (x) => {
+      const prev = x.prev_ago ? 'last looked up ' + secs(x.prev_ago) + ' before' + (x.prev_ttl !== undefined ? ', kept ' + secs(x.prev_ttl) : '') : '';
+      switch (x.miss) {
+        case 'first': return 'Not looked up on ' + (multi ? x.node : 'this server') + ' in the day before';
+        case 'early': return 'Should still have been cached: ' + prev;
+        default: return prev;
+      }
+    };
+    const thresholds = [...new Set([a.slow_ms, 100, 250, 500, 1000])].filter(Boolean).sort((x, y) => x - y);
+    const pick = h('select', { 'aria-label': 'Slower than', onchange: (ev) => { minMs = Number(ev.target.value); load(); } },
+      thresholds.map(t => h('option', { value: t, selected: t === minMs }, fmtMs(t))));
+    const total = r.rows.length;
+    const reasons = r.reasons.filter(x => x.key);
+    const strip = h('div', { class: 'cache-strip', role: 'img', 'aria-label': 'Why the slow lookups missed the cache' }, reasons.map(x => h('span', { title: (CACHE_REASONS[x.key] || [x.key])[0] + ': ' + fmtNum(x.n) })));
+    [...strip.children].forEach((sp, i) => { sp.style.flexGrow = reasons[i].n; sp.style.background = MISS_COLORS[reasons[i].key] || 'var(--muted)'; });
+    const small = (title, rows, cell) => rows.length ? h('div', {}, h('h3', {}, title), h('table', { class: 'top' }, h('tbody', {}, rows.map(x => h('tr', {},
+      h('td', {}, cell(x)), h('td', { class: 'num muted small' }, 'avg ', fmtMs(x.avg_ms)), h('td', { class: 'num' }, fmtNum(x.n))))))) : null;
+    fill(body,
+      h('p', {}, when, a.server ? [' · ', upstreamLabel(a.server)] : null, a.node && multi ? [' · on ', h('b', {}, a.node)] : null,
+        client ? [' · ', h('b', {}, clientName), ' ', h('button', { class: 'link', type: 'button', onclick: () => { client = ''; load(); } }, 'All devices')] : null),
+      !r.detail ? msg('warn', 'Individual queries aren’t kept (System → General → Query history), so there is nothing to list.')
+        : h('p', {}, h('b', {}, fmtNum(r.slow)), ' of ', plural(r.lookups, 'lookup', 'lookups'), a.server ? ' it answered' : ' that went upstream', ' took ', pick, ' or more',
+          r.lookups ? [' (average lookup ', fmtMs(r.avg_ms), ')'] : null, '.',
+          r.slow > total ? h('span', { class: 'muted' }, ' The slowest ', fmtNum(total), ' are below.') : null),
+      causeList(r.findings || []),
+      total ? [
+        h('h3', {}, 'Why the cache couldn’t answer'),
+        strip,
+        h('div', { class: 'cache-reasons' }, reasons.map((x, i) => {
+          const [title, about, hint] = CACHE_REASONS[x.key] || [x.key, '', () => ''];
+          const tip = hint(r.cache, multi);
+          return h('details', {},
+            h('summary', {}, h('span', { class: 'dot' }), ' ', h('b', {}, title), ' ', h('span', { class: 'muted' }, fmtNum(x.n), ' · ', fmtPct(x.n / total))),
+            h('p', { class: 'small' }, x.key === 'first' ? 'Not looked up on that server in the day before, so it wasn’t in the cache.' : about, tip ? [' ', h('span', { class: 'muted' }, tip)] : null));
+        })),
+        h('div', { class: 'dp-grid' },
+          small('Devices', r.devices, x => client ? devOf(x) : h('button', { class: 'link', type: 'button', title: 'Only this device', onclick: () => { client = x.device || x.key; clientName = devOf(x); load(); } }, devOf(x))),
+          small('Domains', r.domains, x => h('button', { class: 'link mono', type: 'button', onclick: () => domainDialog(x.key, '24h') }, x.key)),
+          a.server ? null : small('Answered by', r.upstreams, x => upstreamLabel(x.key))),
+        h('h3', {}, 'Slowest lookups'),
+        h('div', { class: 'scroll' }, h('table', { class: 'slow-rows' },
+          h('thead', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Device'), h('th', {}, 'Domain'), h('th', { class: 'num' }, 'Took'), h('th', {}, 'Why not cached'))),
+          h('tbody', {}, r.rows.map(x => h('tr', {},
+            h('td', { class: 'nowrap small' }, at(x.t), multi && !a.node ? h('div', { class: 'muted' }, x.node) : null),
+            h('td', { class: 'small' }, devName(x.client)),
+            h('td', {}, h('button', { class: 'link mono', type: 'button', onclick: () => domainDialog(x.name, '24h') }, x.name),
+              h('div', { class: 'muted small' }, x.type, x.result === 'failed' ? ' · failed (' + x.rcode + ')' : x.rcode !== 'NOERROR' ? ' · ' + x.rcode : '',
+                !a.server && x.upstream ? ' · ' + upstreamLabel(x.upstream) : '')),
+            h('td', { class: 'num nowrap' }, fmtMs(x.ms)),
+            h('td', { class: 'small' }, h('span', { class: 'dot' }), ' ', (CACHE_REASONS[x.miss] || [x.miss || '—'])[0],
+              why(x) ? h('div', { class: 'muted' }, why(x)) : null)))))),
+        h('p', { class: 'muted small' }, 'Each lookup is compared with the same name’s last lookup on the same server. Times are from receiving the query to having the answer, so they include waiting on upstream servers.'),
+      ] : r.detail ? h('p', { class: 'muted' }, 'None that slow in this period.') : null,
+      coverage(r.nodes));
+    body.querySelectorAll('.cache-reasons summary .dot').forEach((dot, i) => { dot.style.background = MISS_COLORS[reasons[i].key] || 'var(--muted)'; });
+    body.querySelectorAll('.slow-rows tbody .dot').forEach((dot, i) => { dot.style.background = MISS_COLORS[r.rows[i].miss] || 'var(--muted)'; });
+  };
+  load();
 }
 
 async function performancePage(main) {
@@ -4222,7 +4321,8 @@ async function performancePage(main) {
           h('span', { class: 'muted small' }, bucketLabel(a.t, r.step, true), a.end !== a.t ? ' – ' + bucketLabel(a.end + r.step, r.step, true) : ''),
           a.server ? h('span', { class: 'small' }, ' · ', upstreamLabel(a.server)) : null,
           multiNode && a.node ? h('span', { class: 'muted small' }, ' · from ', a.node) : null,
-          h('div', { class: 'small' }, a.detail)))),
+          h('div', { class: 'small' }, a.detail,
+            a.slow_ms && can('querylog.view') ? [' ', h('button', { class: 'link', type: 'button', onclick: () => slowDialog(a, r.step, multiNode) }, 'See the lookups')] : null)))),
         v.anomalies.length > 20 ? h('p', { class: 'muted small' }, 'And ', v.anomalies.length - 20, ' more.') : null)
         : s.queries ? msg('ok', 'Nothing unusual in this period. ' + usualWhat) : null,
       h('div', { class: 'grid' },
