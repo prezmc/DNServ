@@ -243,7 +243,7 @@ func (a *API) ssoLinkPending(s *auth.Session, u *store.User) {
 		return
 	}
 	if _, err := a.Store.Apply(store.NewCommand(store.OpUserSSOLink, u.Username, store.UserSSOLink{ID: u.ID, Subject: s.Link})); err != nil && a.Log != nil {
-		a.Log.Warn("could not save the single sign-on link", "user_id", u.ID, "err", err)
+		a.Log.Warn("could not save the single sign-on link", "user_id", oneLine(u.ID), "err", oneLine(err.Error()))
 	}
 }
 
