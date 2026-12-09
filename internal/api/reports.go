@@ -233,9 +233,15 @@ func (a *API) reportsDue(ctx context.Context) {
 	}
 }
 
+// reportExists says a period's report is saved, or was deleted on purpose
+// (a ".skip" marker), so the loop doesn't make it again.
 func (a *API) reportExists(id string) bool {
-	_, err := os.Stat(filepath.Join(a.reportsDir(), id+".json"))
-	return err == nil
+	for _, ext := range []string{".json", ".skip"} {
+		if _, err := os.Stat(filepath.Join(a.reportsDir(), id+ext)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // reportsCleared is when all history was last cleared: reports of periods
@@ -259,7 +265,7 @@ func (a *API) ClearReports() error {
 		return err
 	}
 	for _, e := range es {
-		if strings.HasSuffix(e.Name(), ".json") {
+		if strings.HasSuffix(e.Name(), ".json") || strings.HasSuffix(e.Name(), ".skip") {
 			os.Remove(filepath.Join(a.ReportsDir, e.Name()))
 		}
 	}
@@ -282,7 +288,11 @@ func (a *API) saveReport(rep *DeviceReport) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	if err := os.Rename(tmp, p); err != nil {
+		return err
+	}
+	os.Remove(filepath.Join(a.reportsDir(), rep.ID+".skip"))
+	return nil
 }
 
 // listReports returns saved reports, newest first.
@@ -758,6 +768,208 @@ func (a *API) reportRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/reports", a.authed(store.PermQueryLog, a.reportsList))
 	m.HandleFunc("GET /api/v1/reports/preview", a.authed(store.PermQueryLog, a.reportsPreview))
 	m.HandleFunc("GET /api/v1/reports/{id}", a.authed(store.PermQueryLog, a.reportsGet))
+	// Deleting and re-running change what every server keeps: admins only,
+	// like turning reports on.
+	m.HandleFunc("DELETE /api/v1/reports/{id}", a.authed(store.PermUsers, a.reportsDelete))
+	m.HandleFunc("POST /api/v1/reports/run", a.authed(store.PermUsers, a.reportsRun))
+}
+
+// PeerReports is the cluster RPC that saves or deletes a report on
+// another server, so every server keeps the same reports.
+const PeerReports = "reports"
+
+type peerReportsReq struct {
+	Op     string        `json:"op"` // "save" or "delete"
+	ID     string        `json:"id,omitempty"`
+	Report *DeviceReport `json:"report,omitempty"`
+}
+
+// ReportsPeerHandler answers PeerReports from another server.
+func (a *API) ReportsPeerHandler(_ context.Context, body json.RawMessage) (any, error) {
+	if a.ReportsDir == "" {
+		return nil, errors.New("this server keeps no reports")
+	}
+	var req peerReportsReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	switch req.Op {
+	case "save":
+		if req.Report == nil || !reportIDRe.MatchString(req.Report.ID) {
+			return nil, errors.New("no report to save")
+		}
+		return nil, a.saveReport(req.Report)
+	case "delete":
+		return a.deleteReportsLocal(req.ID)
+	}
+	return nil, fmt.Errorf("unknown op %q", req.Op)
+}
+
+// deleteReportsLocal deletes one report ("all": every one) on this server
+// and marks it so the loop doesn't make it again; a run makes it again.
+// It returns how many were deleted.
+func (a *API) deleteReportsLocal(id string) (int, error) {
+	ids := []string{id}
+	if id == "all" {
+		ids = ids[:0]
+		for _, s := range a.listReports() {
+			ids = append(ids, s.ID)
+		}
+		// The latest finished periods too, so they aren't made again a
+		// minute later.
+		loc, _ := a.zone()
+		for _, k := range []string{ReportWeekly, ReportMonthly} {
+			cur, _ := reportPeriod(k, a.now(), loc)
+			from, _ := reportPeriod(k, cur.Add(-time.Hour), loc)
+			ids = append(ids, reportID(k, from))
+		}
+	} else if !reportIDRe.MatchString(id) {
+		return 0, errors.New("not a report id")
+	}
+	if err := os.MkdirAll(a.reportsDir(), 0o700); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, x := range ids {
+		if err := os.Remove(filepath.Join(a.reportsDir(), x+".json")); err == nil {
+			n++
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return n, err
+		}
+		if err := os.WriteFile(filepath.Join(a.reportsDir(), x+".skip"), nil, 0o600); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// ServerResult is what one server did with a report change.
+type ServerResult struct {
+	Server string `json:"server"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
+}
+
+// toAllServers runs a report change here and on every other server.
+func (a *API) toAllServers(ctx context.Context, req peerReportsReq, local func() error) []ServerResult {
+	self := "this server"
+	if a.Cluster != nil {
+		self = a.Cluster.Name()
+	}
+	res := ServerResult{Server: self, OK: true}
+	if err := local(); err != nil {
+		res.OK, res.Error = false, err.Error()
+	}
+	out := []ServerResult{res}
+	if a.Cluster == nil {
+		return out
+	}
+	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for _, r := range a.Cluster.AskPeers(pctx, PeerReports, req) {
+		sr := ServerResult{Server: r.Name, OK: r.Err == nil}
+		if r.Err != nil {
+			sr.Error = r.Err.Error()
+		}
+		out = append(out, sr)
+	}
+	return out
+}
+
+// reportsDelete deletes a saved report, or every one ("all"), on every
+// server. The automatic run doesn't make a deleted period again; Run
+// does.
+func (a *API) reportsDelete(w http.ResponseWriter, r *http.Request, p *Principal) {
+	id := r.PathValue("id")
+	if id != "all" && !reportIDRe.MatchString(id) {
+		writeErr(w, http.StatusBadRequest, "not a report id")
+		return
+	}
+	var n int
+	servers := a.toAllServers(r.Context(), peerReportsReq{Op: "delete", ID: id}, func() (err error) {
+		n, err = a.deleteReportsLocal(id)
+		return err
+	})
+	a.Log.Info("device reports deleted", "report", id, "by", p.Actor())
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": n, "servers": servers})
+}
+
+// parseReportID turns a report id back into its period.
+func parseReportID(id string, loc *time.Location) (kind string, from, to time.Time, ok bool) {
+	if !reportIDRe.MatchString(id) {
+		return "", time.Time{}, time.Time{}, false
+	}
+	if strings.HasPrefix(id, "month-") {
+		t, err := time.ParseInLocation("2006-01", strings.TrimPrefix(id, "month-"), loc)
+		if err != nil {
+			return "", time.Time{}, time.Time{}, false
+		}
+		from, to = reportPeriod(ReportMonthly, t, loc)
+		return ReportMonthly, from, to, true
+	}
+	t, err := time.ParseInLocation("2006-01-02", strings.TrimPrefix(id, "week-"), loc)
+	if err != nil || t.Weekday() != time.Monday {
+		return "", time.Time{}, time.Time{}, false
+	}
+	from, to = reportPeriod(ReportWeekly, t, loc)
+	return ReportWeekly, from, to, true
+}
+
+// reportsRun makes a report again now and saves it on every server: a
+// saved one ({"id"}), or the last finished week or month ({"kind"}).
+func (a *API) reportsRun(w http.ResponseWriter, r *http.Request, p *Principal) {
+	if a.ReportsDir == "" || a.Analytics == nil {
+		writeErr(w, http.StatusConflict, "this server keeps no query history to make reports from")
+		return
+	}
+	var in struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	loc, _ := a.zone()
+	now := a.now()
+	var (
+		kind     string
+		from, to time.Time
+	)
+	switch {
+	case in.ID != "":
+		var ok bool
+		if kind, from, to, ok = parseReportID(in.ID, loc); !ok {
+			writeErr(w, http.StatusBadRequest, "not a report id")
+			return
+		}
+	case in.Kind == ReportWeekly || in.Kind == ReportMonthly:
+		kind = in.Kind
+		cur, _ := reportPeriod(kind, now, loc)
+		from, to = reportPeriod(kind, cur.Add(-time.Hour), loc)
+	default:
+		writeErr(w, http.StatusBadRequest, "give a report id, or kind weekly or monthly")
+		return
+	}
+	if to.After(now) {
+		writeErr(w, http.StatusBadRequest, "that period hasn't ended yet: look at it with “so far” instead")
+		return
+	}
+	rep, err := a.makeReport(r.Context(), kind, from, to, false)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// History that starts after the period began would make a smaller
+	// report than the one saved: keep the saved one.
+	if old, err := a.loadReport(rep.ID); err == nil && old.HistorySince > 0 && old.HistorySince <= from.Unix() &&
+		(rep.HistorySince == 0 || rep.HistorySince > from.Unix()) {
+		writeErr(w, http.StatusConflict, "the history for this period is no longer complete, so the saved report was kept")
+		return
+	}
+	servers := a.toAllServers(r.Context(), peerReportsReq{Op: "save", Report: rep}, func() error { return a.saveReport(rep) })
+	a.pruneReports(kind)
+	a.Log.Info("device report run by hand", "report", rep.ID, "by", p.Actor(), "devices", len(rep.Devices))
+	writeJSON(w, http.StatusOK, map[string]any{"id": rep.ID, "devices": len(rep.Devices), "attention": rep.Attention, "servers": servers})
 }
 
 func (a *API) reportsList(w http.ResponseWriter, r *http.Request, p *Principal) {
