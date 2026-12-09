@@ -84,6 +84,7 @@ Then add the second server as your router's second DNS server. For a trusted cer
 | [Two-server guide](docs/deploy-two-servers.md) | Step-by-step deploy with names, HTTPS and passkeys, and failure scenarios |
 | [Two floating DNS addresses](docs/floating-dns-addresses.md) | More than two nodes behind keepalived |
 | [Filtering](docs/filtering.md) | Rule syntax, blocked services, safe search, stopping bypass |
+| [Devices that change address](docs/devices.md) | Keep names, groups and history by hardware (MAC) address |
 | [Security and risk scoring](docs/risk-scoring.md) | Threat feeds, the Security card, how scores add up, tuning |
 | [Dashboard HTTPS](docs/https.md) | Let's Encrypt (built in), Nginx Proxy Manager, your own certificate or self-signed |
 | [Backups and history](docs/backups.md) | Encrypted backups to a NAS, SMB share or S3, schedules, restore |

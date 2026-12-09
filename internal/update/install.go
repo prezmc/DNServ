@@ -85,7 +85,7 @@ func InstallUpdater(ctx context.Context, d *Docker, target string, out io.Writer
 		for _, c := range list {
 			// Not this installer (it runs the same image), and not an
 			// updater.
-			if strings.Contains(c.Command, "updater") || strings.HasPrefix(c.ID, self) {
+			if strings.Contains(c.Command, "updater") || strings.Contains(c.Command, "-neighbors") || strings.HasPrefix(c.ID, self) {
 				continue
 			}
 			// "docker ps" shows an image ID once its tag has moved on, so

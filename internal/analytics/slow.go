@@ -49,14 +49,9 @@ func (s *Store) slowLookups(ctx context.Context, q *Query, res *Result) error {
 		w += ` AND upstream = ?`
 		args = append(args, q.Upstream)
 	}
-	if len(q.Clients) > 0 {
-		w += ` AND client IN (` + placeholders(len(q.Clients)) + `)`
-		for _, c := range q.Clients {
-			args = append(args, c)
-		}
-	}
+	w, args = andClients(q, w, args)
 	tot := &SlowTotals{}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(ms), 0), COALESCE(SUM(ms >= ?), 0) FROM queries`+w,
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(ms), 0), COALESCE(SUM(ms >= ?), 0) FROM `+queriesFrom(q)+w,
 		append([]any{q.MinMs}, args...)...).Scan(&tot.Lookups, &tot.MsSum, &tot.Slow)
 	if err != nil {
 		return err
@@ -66,7 +61,7 @@ func (s *Store) slowLookups(ctx context.Context, q *Query, res *Result) error {
 		return nil
 	}
 	args = append(args, q.MinMs, min(q.Limit, MaxSlowRows))
-	err = collect(ctx, s.db, `SELECT t, client, name, qtype, result, rcode, answers, ms, COALESCE(upstream, ''), COALESCE(client_id, ''), COALESCE(ttl, -1) FROM queries`+
+	err = collect(ctx, s.db, `SELECT t, ip, name, qtype, result, rcode, answers, ms, COALESCE(upstream, ''), COALESCE(client_id, ''), COALESCE(ttl, -1) FROM `+queriesFrom(q)+
 		w+` AND ms >= ? ORDER BY ms DESC LIMIT ?`, args, func(r *sql.Rows) error {
 		var e Entry
 		var code int

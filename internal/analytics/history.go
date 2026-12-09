@@ -141,6 +141,9 @@ type Store struct {
 	days, statsDays atomic.Int64
 
 	checker   atomic.Pointer[Checker]
+	macOf     atomic.Pointer[MACFunc]
+	hasMACs   atomic.Bool
+	lastMAC   map[netip.Addr]macSeen // writer only
 	country   atomic.Pointer[CountryFunc]
 	now       func() time.Time
 	pruneCh   chan struct{}
@@ -172,7 +175,7 @@ func Open(path string, node func() string, days, statsDays int, log *slog.Logger
 		db.Close()
 		return nil, fmt.Errorf("history: %w", err)
 	}
-	if _, err := db.Exec(perfSchema + hostSchema); err != nil {
+	if _, err := db.Exec(perfSchema + hostSchema + macSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("history: %w", err)
 	}
@@ -188,6 +191,7 @@ func Open(path string, node func() string, days, statsDays int, log *slog.Logger
 	}
 	s.days.Store(int64(days))
 	s.statsDays.Store(int64(statsDays))
+	s.loadHasMACs()
 	cutoff, err := s.backfillCutoff()
 	if err != nil {
 		db.Close()
@@ -302,7 +306,7 @@ func (s *Store) Clear(ctx context.Context, what string) error {
 func (s *Store) clear(what string) error {
 	tables := []string{"perf", "upstream_perf", "host"}
 	if what == ClearAll {
-		tables = append(tables, "queries", "hourly", "hourly_up", "flagged", "caught", "name_cc")
+		tables = append(tables, "queries", "hourly", "hourly_up", "flagged", "caught", "name_cc", "client_mac")
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -318,6 +322,8 @@ func (s *Store) clear(what string) error {
 		return err
 	}
 	if what == ClearAll {
+		s.lastMAC = nil
+		s.hasMACs.Store(false)
 		// Give the space back; the file can be large.
 		if _, err := s.db.Exec("VACUUM"); err != nil {
 			s.log.Warn("history: vacuum after clearing failed", "err", err)
@@ -581,6 +587,9 @@ func (s *Store) write(batch []querylog.Entry) error {
 			st.Close()
 		}
 	}
+	if err := s.noteMACs(tx, batch); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -751,6 +760,9 @@ func (s *Store) prune() {
 		n, _ := res.RowsAffected()
 		removed += n
 	}
+	// Hardware addresses go with the longer of the two histories.
+	mcut := min(hcut, cut/3_600_000_000)
+	s.db.Exec(`DELETE FROM client_mac WHERE hour < ?`, mcut)
 	if res, err := s.db.Exec(`DELETE FROM hourly_up WHERE hour < ?`, hcut); err == nil {
 		n, _ := res.RowsAffected()
 		removed += n

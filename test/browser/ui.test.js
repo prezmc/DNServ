@@ -591,6 +591,35 @@ step('a group uses its own blocklists and targeted custom rules', async () => {
   }
 });
 
+step('a device keeps its group by hardware address when its address changes', async () => {
+  const mac = '02:00:00:00:00:30';
+  node.neighbors([{ ip: '127.0.0.30', mac }]);
+  await go('devices');
+  const card = page.locator('#macs');
+  await card.getByRole('button', { name: 'Turn on' }).click();
+  await lookup(node.dnsPort, 'hello.test', 3000, '127.0.0.30');
+  // Without an updater here, the helper's table is what counts.
+  await until('the helper to show as running', async () => {
+    await go('devices');
+    return (await page.locator('#macs').getByText('Helper running').count()) > 0;
+  }, 20000);
+  const row = page.locator('tbody tr', { hasText: 'MAC ' + mac });
+  await row.getByRole('button', { name: 'Name it' }).click();
+  const dlg = page.locator('dialog[open]');
+  assert.equal(await dlg.locator('#dmacs').inputValue(), mac, 'the hardware address is filled in');
+  await dlg.locator('#dname').fill('Moving laptop');
+  await dlg.locator('#dgroup').selectOption({ label: 'Kids' });
+  await dlg.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('link', { name: 'Moving laptop' }).waitFor();
+  const from = (ip) => lookup(node.dnsPort, 'homework-free.test', 3000, ip);
+  await until('the group to apply', async () => (await from('127.0.0.30')).a[0] === '0.0.0.0');
+  // DHCP moves the laptop to .31 and gives .30 to something else.
+  node.neighbors([{ ip: '127.0.0.31', mac }, { ip: '127.0.0.30', mac: '02:00:00:00:00:99' }]);
+  await until('the group to follow the laptop', async () => (await from('127.0.0.31')).a[0] === '0.0.0.0', 20000);
+  assert.notEqual((await from('127.0.0.30')).a[0], '0.0.0.0', 'the old address no longer gets the group');
+  await api('PATCH', '/settings', { device_macs: false });
+});
+
 step('custom rules read as a list of what is blocked and allowed', async () => {
   const before = (await api('GET', '/settings')).effective.Filtering.Rules || [];
   await api('PATCH', '/settings', { rules: before.concat(['||readable.test^$important', '@@||readable.test^']) });

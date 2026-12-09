@@ -77,10 +77,14 @@ type SidecarStatus struct {
 	Pinned   bool      `json:"pinned,omitempty"` // image@sha256:..., never updated
 	// SelfUpdate is true for updaters that keep themselves up to date
 	// (older ones never replaced their own container).
-	SelfUpdate bool      `json:"self_update,omitempty"`
-	Error      string    `json:"error,omitempty"` // can't find or read its container
-	Job        *Job      `json:"job,omitempty"`
-	CheckedAt  time.Time `json:"checked_at"`
+	SelfUpdate bool `json:"self_update,omitempty"`
+	// Neighbors is true for updaters that can run the hardware address
+	// helper, and Helper describes it.
+	Neighbors bool            `json:"neighbors,omitempty"`
+	Helper    *NeighborsState `json:"helper,omitempty"`
+	Error     string          `json:"error,omitempty"` // can't find or read its container
+	Job       *Job            `json:"job,omitempty"`
+	CheckedAt time.Time       `json:"checked_at"`
 }
 
 // Sidecar is the updater's state.
@@ -121,6 +125,8 @@ type Sidecar struct {
 
 	mu  sync.Mutex
 	job *Job
+	// nmu keeps neighbor helper changes one at a time.
+	nmu sync.Mutex
 	// relisten opens the socket again (set by Serve), for when a
 	// replacement that took it over is undone.
 	relisten func() error
@@ -178,7 +184,7 @@ func (s *Sidecar) findTarget(ctx context.Context) (*Container, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !isUpdater(c) {
+		if !isSidecar(c) {
 			others = append(others, c)
 		}
 	}
@@ -190,7 +196,10 @@ func (s *Sidecar) findTarget(ctx context.Context) (*Container, error) {
 
 // Status describes the target and the last job.
 func (s *Sidecar) Status(ctx context.Context) SidecarStatus {
-	st := SidecarStatus{Version: s.Version, SelfUpdate: true, CheckedAt: time.Now()}
+	st := SidecarStatus{Version: s.Version, SelfUpdate: true, Neighbors: true, CheckedAt: time.Now()}
+	if h, err := s.NeighborsStatus(ctx); err == nil && h.Container != "" {
+		st.Helper = &h
+	}
 	s.mu.Lock()
 	if s.job != nil {
 		j := *s.job
@@ -486,6 +495,9 @@ func (s *Sidecar) run(rev, ch string) {
 	defer cancel()
 	state, msg := s.Replace(ctx, Request{Revision: rev, Channel: ch})
 	s.finish(state, msg)
+	if state == JobDone {
+		s.refreshNeighbors(ctx)
+	}
 	// Not after a rollback: that goes back from a version that was bad.
 	if rev == "" && (state == JobDone || state == JobUpToDate) {
 		delay := s.SelfDelay
@@ -837,6 +849,21 @@ func (s *Sidecar) Serve(ctx context.Context, path string, uid, gid int) error {
 		}
 		s.Log.Info("update requested", "revision", req.Revision, "channel", req.Channel)
 		writeJSON(w, http.StatusAccepted, j)
+	})
+	mux.HandleFunc("POST /v1/neighbors", func(w http.ResponseWriter, r *http.Request) {
+		var req NeighborsRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		st, err := s.SetNeighbors(ctx, req.On)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	// A replacement that took the socket over was undone: take it back.

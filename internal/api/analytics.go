@@ -17,6 +17,7 @@ import (
 	"github.com/prezmc/dnserv/internal/analytics"
 	"github.com/prezmc/dnserv/internal/config"
 	"github.com/prezmc/dnserv/internal/filter"
+	"github.com/prezmc/dnserv/internal/neighbors"
 	"github.com/prezmc/dnserv/internal/store"
 	"github.com/prezmc/dnserv/internal/threat"
 	"github.com/prezmc/dnserv/internal/virustotal"
@@ -115,18 +116,18 @@ func (a *API) parseQuery(w http.ResponseWriter, r *http.Request, p *Principal, k
 			writeErr(w, http.StatusForbidden, "you don't have permission to see individual devices")
 			return q, false
 		}
-		addrs, err := a.clientAddrs(c)
+		addrs, macs, err := a.clientKeys(c)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return q, false
 		}
-		q.Clients = addrs
+		q.Clients, q.MACs = addrs, macs
 		if d, ok := a.Store.State().Devices[c]; ok {
 			q.ClientIDs = slices.Clone(d.ClientIDs)
 		}
-		if len(q.Clients) == 0 && len(q.ClientIDs) == 0 {
+		if len(q.Clients) == 0 && len(q.MACs) == 0 && len(q.ClientIDs) == 0 {
 			q.Clients = []string{"-"} // a device with nothing to match: nothing, not everyone
-		} else if len(q.Clients) == 0 && kind != analytics.KindSearch {
+		} else if len(q.Clients) == 0 && len(q.MACs) == 0 && kind != analytics.KindSearch {
 			// Totals and top lists go by address; a device known only by
 			// its ID has none of its own.
 			q.Clients = []string{"-"}
@@ -141,16 +142,25 @@ func (a *API) parseQuery(w http.ResponseWriter, r *http.Request, p *Principal, k
 	return q, true
 }
 
-// clientAddrs turns a device id or IP into the addresses to look for.
-func (a *API) clientAddrs(c string) ([]string, error) {
+// clientKeys turns a device id, IP address or hardware address into
+// the addresses and hardware addresses to look for.
+func (a *API) clientKeys(c string) (addrs, macs []string, err error) {
 	if d, ok := a.Store.State().Devices[c]; ok {
-		return slices.Clone(d.Addrs), nil
+		return slices.Clone(d.Addrs), slices.Clone(d.MACs), nil
+	}
+	if m := neighbors.NormalizeMAC(c); m != "" && !strings.Contains(c, ".") {
+		// A device the history knows by hardware address. Its named
+		// device, if it has one, brings its saved addresses along.
+		if d := a.deviceByMAC(a.Store.State(), m); d != nil {
+			return slices.Clone(d.Addrs), slices.Clone(d.MACs), nil
+		}
+		return nil, []string{m}, nil
 	}
 	ip, err := netip.ParseAddr(c)
 	if err != nil {
-		return nil, errors.New("client must be an IP address or device id")
+		return nil, nil, errors.New("client must be an IP address, hardware address or device id")
 	}
-	return []string{ip.Unmap().String()}, nil
+	return []string{ip.Unmap().String()}, nil, nil
 }
 
 // ask runs a query on this node and every peer, and merges the answers.
@@ -262,16 +272,41 @@ func (a *API) newLabeler(ctx context.Context, addrs []string) *labeler {
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	var ask []netip.Addr
+	type macIP struct {
+		mac string
+		ip  netip.Addr
+	}
+	var macAsk []macIP
 	for _, ad := range addrs {
 		if _, done := l.names[ad]; done {
 			continue
 		}
 		l.names[ad] = ""
-		if d := l.st.DeviceByAddr(ad); d != nil {
+		if d := a.deviceFor(l.st, ad); d != nil {
 			l.names[ad], l.device[ad] = d.Name, d.ID
 		} else if ip, err := netip.ParseAddr(ad); err == nil {
 			ask = append(ask, ip)
+		} else if neighbors.IsMAC(ad) {
+			// A device known by hardware address: name it after the IP
+			// address it has now (or had last), like any other.
+			if ip, ok := a.ipOfMAC(ad); ok {
+				if d := l.st.DeviceByAddr(ip.String()); d != nil && len(d.MACs) == 0 {
+					l.names[ad], l.device[ad] = d.Name, d.ID
+					continue
+				}
+				macAsk = append(macAsk, macIP{ad, ip})
+			}
 		}
+	}
+	for _, m := range macAsk {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			n := a.hostname(ctx, m.ip)
+			mu.Lock()
+			l.names[m.mac] = n
+			mu.Unlock()
+		}()
 	}
 	// Router names, in parallel with a short deadline.
 	for _, ip := range ask {
@@ -323,7 +358,7 @@ func (a *API) analyticsSummary(w http.ResponseWriter, r *http.Request, p *Princi
 	st := a.Store.State()
 	seen := map[string]bool{}
 	for _, c := range res.Clients {
-		if d := st.DeviceByAddr(c); d != nil {
+		if d := a.deviceFor(st, c); d != nil {
 			seen["d:"+d.ID] = true
 		} else {
 			seen[c] = true

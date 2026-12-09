@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/prezmc/dnserv/internal/neighbors"
 )
 
 // Roles.
@@ -694,6 +696,21 @@ func apply(st *State, c Command) (any, *AuditEntry, error) {
 				return nil, nil, fmt.Errorf("%s already belongs to %q", d.Addrs[i], other.Name)
 			}
 		}
+		if len(d.MACs) > 8 {
+			return nil, nil, errors.New("at most 8 hardware addresses per device")
+		}
+		for i, m := range d.MACs {
+			mac := neighbors.NormalizeMAC(m)
+			if mac == "" {
+				return nil, nil, fmt.Errorf("%q is not a hardware (MAC) address", m)
+			}
+			d.MACs[i] = mac
+			if other := st.DeviceByAddr(mac); other != nil && other.ID != d.ID {
+				return nil, nil, fmt.Errorf("%s already belongs to %q", mac, other.Name)
+			}
+		}
+		slices.Sort(d.MACs)
+		d.MACs = slices.Compact(d.MACs)
 		if d.Group != "" && st.Groups[d.Group] == nil {
 			return nil, nil, errors.New("that group doesn't exist")
 		}
@@ -1102,6 +1119,8 @@ func clearField(s *Settings, f string) error {
 		s.TrustedDomains = nil
 	case "reports":
 		s.Reports = nil
+	case "device_macs":
+		s.DeviceMACs = nil
 	default:
 		return fmt.Errorf("unknown setting %q", f)
 	}

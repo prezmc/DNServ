@@ -563,7 +563,7 @@ func (s *Store) slow(ctx context.Context, q *Query, p *Perf) error {
 	return collect(ctx, s.db, `SELECT client, SUM(n),
 		SUM(CASE WHEN result = ? THEN ms ELSE 0 END), SUM(CASE WHEN result = ? THEN n ELSE 0 END),
 		SUM(CASE WHEN result IN (?, ?) THEN n ELSE 0 END), SUM(CASE WHEN result = ? THEN n ELSE 0 END)
-		FROM hourly WHERE hour >= ? AND hour < ? GROUP BY client ORDER BY 2 DESC LIMIT 500`,
+		FROM `+hourlyFrom(q)+` WHERE hour >= ? AND hour < ? GROUP BY client ORDER BY 2 DESC LIMIT 500`,
 		append([]any{codeAnswered, codeAnswered, codeCached, codeStale, codeFailed}, args...), func(r *sql.Rows) error {
 			var row SlowRow
 			err := r.Scan(&row.Key, &row.N, &row.Ms, &row.Upstream, &row.Cached, &row.Failed)

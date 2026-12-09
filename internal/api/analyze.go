@@ -318,7 +318,7 @@ func (a *API) analyticsAnalyze(w http.ResponseWriter, r *http.Request, p *Princi
 		writeErr(w, http.StatusBadRequest, "name and client are required")
 		return
 	}
-	addrs, err := a.clientAddrs(v.Get("client"))
+	addrs, macs, err := a.clientKeys(v.Get("client"))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -337,16 +337,20 @@ func (a *API) analyticsAnalyze(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 
 	// Every time this device looked the name up in the last day.
-	occ, nodes, ok := a.askOrFail(w, r, analytics.Query{Kind: analytics.KindSearch, From: from, To: now.Add(time.Second), Clients: addrs, Names: []string{name}, Limit: 2000})
+	occ, nodes, ok := a.askOrFail(w, r, analytics.Query{Kind: analytics.KindSearch, From: from, To: now.Add(time.Second), Clients: addrs, MACs: macs, Names: []string{name}, Limit: 2000})
 	if !ok {
 		return
 	}
 	out := map[string]any{"name": name, "detail": occ.Detail, "nodes": nodes, "window": int(window.Seconds()),
 		"guesses": []sourceGuess{}, "companions": []companion{}, "timeline": []timelineRow{}}
-	l := a.newLabeler(r.Context(), addrs)
-	out["device"] = l.names[addrs[0]]
+	keys := append(slices.Clone(addrs), macs...)
+	if len(keys) == 0 {
+		keys = []string{v.Get("client")}
+	}
+	l := a.newLabeler(r.Context(), keys)
+	out["device"] = l.names[keys[0]]
 	if out["device"] == "" {
-		out["device"] = addrs[0]
+		out["device"] = keys[0]
 	}
 	var secs []int64
 	for _, e := range slices.Backward(occ.Entries) { // oldest first

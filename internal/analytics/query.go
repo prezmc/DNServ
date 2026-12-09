@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/prezmc/dnserv/internal/neighbors"
 	"slices"
 	"strings"
 	"time"
@@ -47,6 +48,12 @@ type Query struct {
 	By string `json:"by,omitempty"`
 	// Clients limits to these client addresses.
 	Clients []string `json:"clients,omitempty"`
+	// MACs are hardware addresses of the devices asked about (see
+	// clientCond): with Clients, a device's IP addresses.
+	MACs []string `json:"macs,omitempty"`
+	// withMACs is set by the store for one run: reads join the
+	// hardware addresses in.
+	withMACs bool
 	// ClientIDs, in search, also match queries sent with these
 	// encrypted-DNS IDs (from any address).
 	ClientIDs []string `json:"client_ids,omitempty"`
@@ -247,8 +254,13 @@ func (q *Query) Validate() error {
 	if q.Country != "" && !validCountry(q.Country) {
 		return fmt.Errorf("%w: country must be a two-letter code", ErrBadQuery)
 	}
-	if len(q.Clients) > 256 {
+	if len(q.Clients) > 256 || len(q.MACs) > 256 {
 		return fmt.Errorf("%w: too many clients", ErrBadQuery)
+	}
+	for _, m := range q.MACs {
+		if !neighbors.IsMAC(m) {
+			return fmt.Errorf("%w: %q is not a hardware address", ErrBadQuery, m)
+		}
 	}
 	switch q.Kind {
 	case KindSummary, KindSearch, KindFlow, KindCache, KindBeacons:
@@ -292,24 +304,21 @@ const rawSpan = 3 * time.Hour
 func (s *Store) source(q *Query) (string, []any, bool) {
 	days, statsDays := s.Retention()
 	if days > 0 && (q.To.Sub(q.From) <= rawSpan || statsDays == 0) {
-		return `(SELECT t / 1000000 AS sec, client, name, result, 1 AS n, ms FROM queries WHERE t >= ? AND t < ?)`,
+		return `(SELECT t / 1000000 AS sec, client, ip, mac, name, result, 1 AS n, ms FROM ` + queriesFrom(q) + ` WHERE t >= ? AND t < ?)`,
 			[]any{q.From.UnixMicro(), q.To.UnixMicro()}, true
 	}
 	if statsDays == 0 {
 		return "", nil, false
 	}
-	return `(SELECT hour * 3600 AS sec, client, name, result, n, ms FROM hourly WHERE hour >= ? AND hour < ?)`,
+	return `(SELECT hour * 3600 AS sec, client, ip, mac, name, result, n, ms FROM ` + hourlyFrom(q) + ` WHERE hour >= ? AND hour < ?)`,
 		[]any{q.From.Unix() / 3600, (q.To.Unix() + 3599) / 3600}, true
 }
 
 // where adds the client filter (and a name filter for domain queries).
 func where(q *Query, args []any) (string, []any) {
 	var conds []string
-	if len(q.Clients) > 0 {
-		conds = append(conds, "client IN ("+placeholders(len(q.Clients))+")")
-		for _, c := range q.Clients {
-			args = append(args, c)
-		}
+	if c, a := clientCond(q, args); c != "" {
+		conds, args = append(conds, c), a
 	}
 	if q.Kind == KindDomain {
 		conds = append(conds, "name = ?")
@@ -336,6 +345,7 @@ func (s *Store) Run(ctx context.Context, q Query) (*Result, error) {
 	}
 	days, statsDays := s.Retention()
 	res := &Result{Detail: days > 0, Stats: statsDays > 0}
+	s.byMAC(&q)
 	var err error
 	switch q.Kind {
 	case KindSummary:
@@ -505,13 +515,10 @@ func (s *Store) search(ctx context.Context, q *Query, res *Result) error {
 	}
 	conds := []string{"t >= ?", "t < ?"}
 	args := []any{q.From.UnixMicro(), to}
-	if len(q.Clients) > 0 || len(q.ClientIDs) > 0 {
+	if len(q.Clients) > 0 || len(q.MACs) > 0 || len(q.ClientIDs) > 0 {
 		var or []string
-		if len(q.Clients) > 0 {
-			or = append(or, "client IN ("+placeholders(len(q.Clients))+")")
-			for _, c := range q.Clients {
-				args = append(args, c)
-			}
+		if c, a := clientCond(q, args); c != "" {
+			or, args = append(or, c), a
 		}
 		if len(q.ClientIDs) > 0 {
 			or = append(or, "client_id IN ("+placeholders(len(q.ClientIDs))+")")
@@ -555,7 +562,7 @@ func (s *Store) search(ctx context.Context, q *Query, res *Result) error {
 		}
 	}
 	args = append(args, q.Limit)
-	return collect(ctx, s.db, `SELECT t, client, name, qtype, result, rcode, answers, ms, allowed, COALESCE(rule, ''), COALESCE(list, ''), COALESCE(ips, ''), COALESCE(cnames, ''), COALESCE(upstream, ''), COALESCE(client_id, '') FROM queries WHERE `+
+	return collect(ctx, s.db, `SELECT t, ip, name, qtype, result, rcode, answers, ms, allowed, COALESCE(rule, ''), COALESCE(list, ''), COALESCE(ips, ''), COALESCE(cnames, ''), COALESCE(upstream, ''), COALESCE(client_id, '') FROM `+queriesFrom(q)+` WHERE `+
 		strings.Join(conds, " AND ")+` ORDER BY t DESC LIMIT ?`, args, func(r *sql.Rows) error {
 		var e Entry
 		var code, allowed int
@@ -797,24 +804,20 @@ func (s *Store) topLists(ctx context.Context, q *Query, res *Result) error {
 	days, statsDays := s.Retention()
 	var query string
 	var args []any
-	clients := func(col string) string {
-		if len(q.Clients) == 0 {
-			return ""
-		}
-		for _, c := range q.Clients {
-			args = append(args, c)
-		}
-		return " AND " + col + " IN (" + placeholders(len(q.Clients)) + ")"
+	clients := func() string {
+		w, a := andClients(q, "", args)
+		args = a
+		return w
 	}
 	kept := s.now().AddDate(0, 0, -days)
 	switch {
 	case days > 0 && (!q.From.Before(kept) || statsDays == 0):
 		args = []any{q.From.UnixMicro(), q.To.UnixMicro(), codeBlocked}
-		query = `SELECT COALESCE(list, ''), COUNT(*) FROM queries WHERE t >= ? AND t < ? AND result = ?` + clients("client")
+		query = `SELECT COALESCE(list, ''), COUNT(*) FROM ` + queriesFrom(q) + ` WHERE t >= ? AND t < ? AND result = ?` + clients()
 	case statsDays > 0:
 		args = []any{q.From.Unix() / 3600, (q.To.Unix() + 3599) / 3600, codeBlocked}
-		query = `SELECT COALESCE(c.list, ''), SUM(h.n) FROM hourly h LEFT JOIN caught c ON c.name = h.name
-			WHERE h.hour >= ? AND h.hour < ? AND h.result = ?` + clients("h.client")
+		query = `SELECT COALESCE(c.list, ''), SUM(h.n) FROM ` + hourlyFrom(q) + ` h LEFT JOIN caught c ON c.name = h.name
+			WHERE h.hour >= ? AND h.hour < ? AND h.result = ?` + clients()
 	default:
 		return nil
 	}

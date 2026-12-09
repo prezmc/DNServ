@@ -181,7 +181,7 @@ func (s *Store) topCountries(ctx context.Context, q *Query, res *Result) error {
 		w += " AND result <> ?"
 	}
 	args = append(args, codeBlocked)
-	return collect(ctx, s.db, `SELECT cc, SUM(n) FROM (SELECT s.client AS client, s.name AS name, s.result AS result, s.n AS n, c.cc AS cc FROM `+src+
+	return collect(ctx, s.db, `SELECT cc, SUM(n) FROM (SELECT s.client AS client, s.ip AS ip, s.mac AS mac, s.name AS name, s.result AS result, s.n AS n, c.cc AS cc FROM `+src+
 		` AS s JOIN name_cc c ON c.name = s.name)`+w+` GROUP BY cc ORDER BY 2 DESC, 1 LIMIT ?`, append(args, q.Limit), func(r *sql.Rows) error {
 		var row Row
 		err := r.Scan(&row.Key, &row.Total)

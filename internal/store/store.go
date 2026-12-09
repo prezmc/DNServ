@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -150,7 +151,12 @@ type Device struct {
 	// address: https://<server>/dns-query/<id> for DNS over HTTPS, or
 	// <id>.<server name> for DNS over TLS and QUIC (with a certificate
 	// that covers it). They follow the device whatever IP it has.
-	ClientIDs []string  `json:"client_ids,omitempty"`
+	ClientIDs []string `json:"client_ids,omitempty"`
+	// MACs are the device's hardware addresses. When devices are
+	// identified by hardware address (Settings), they follow the device
+	// whatever IP address DHCP gives it, and Addrs are only used while
+	// the address's hardware address isn't known.
+	MACs      []string  `json:"macs,omitempty"`
 	Group     string    `json:"group,omitempty"` // group id; empty = household defaults
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -241,13 +247,12 @@ func ValidClientID(s string) bool {
 	return true
 }
 
-// DeviceByAddr returns the device that owns addr, if any.
+// DeviceByAddr returns the device that owns addr, an IP address or a
+// hardware (MAC) address as neighbors.NormalizeMAC writes it, if any.
 func (st *State) DeviceByAddr(addr string) *Device {
 	for _, d := range st.Devices {
-		for _, a := range d.Addrs {
-			if a == addr {
-				return d
-			}
+		if slices.Contains(d.Addrs, addr) || slices.Contains(d.MACs, addr) {
+			return d
 		}
 	}
 	return nil

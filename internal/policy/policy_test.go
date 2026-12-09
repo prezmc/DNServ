@@ -173,3 +173,46 @@ func TestForClientID(t *testing.T) {
 		t.Fatal("KnownID")
 	}
 }
+
+// With hardware addresses on, a device keeps its group when DHCP moves
+// it, and its old address doesn't carry the group to whoever has it now.
+func TestGroupByMAC(t *testing.T) {
+	st := &store.State{
+		Groups: map[string]*store.Group{"kids": {ID: "kids", Name: "Kids", Rules: []string{"||games.example^"}}},
+		Devices: map[string]*store.Device{
+			"tab": {ID: "tab", Name: "Tablet", Addrs: []string{"192.168.1.20"}, MACs: []string{"aa:aa:aa:aa:aa:01"}, Group: "kids"},
+			"tv":  {ID: "tv", Name: "TV", Addrs: []string{"192.168.1.40"}, Group: "kids"}, // known by address only
+		},
+		Settings: store.Settings{Rules: &[]string{"||tablet-only.example^$client=Tablet"}},
+	}
+	table := map[netip.Addr]string{}
+	lookup := func(ip netip.Addr) (string, bool) { m, ok := table[ip]; return m, ok }
+	s := Build(st).WithMACs(lookup)
+	ip := netip.MustParseAddr
+	// Nothing known yet: by address, as before.
+	if g := s.For(ip("192.168.1.20")); g == nil || g.Name != "Kids" {
+		t.Fatal("tablet by address")
+	}
+	// The tablet moved to .21; a phone has .20.
+	table[ip("192.168.1.21")] = "aa:aa:aa:aa:aa:01"
+	table[ip("192.168.1.20")] = "bb:bb:bb:bb:bb:02"
+	table[ip("192.168.1.40")] = "cc:cc:cc:cc:cc:03"
+	g := s.For(ip("192.168.1.21"))
+	if g == nil || g.Name != "Kids" {
+		t.Fatal("tablet lost its group after moving")
+	}
+	if m, _ := g.Check("tablet-only.example", time.Now()); !m.Blocked {
+		t.Fatal("tablet's $client rule didn't follow it")
+	}
+	if s.For(ip("192.168.1.20")) != nil {
+		t.Fatal("the phone at the tablet's old address got the tablet's group")
+	}
+	if g := s.For(ip("192.168.1.40")); g == nil || g.Name != "Kids" {
+		t.Fatal("a device saved by address only lost its group")
+	}
+	// Off: by address again.
+	s = Build(st).WithMACs(nil)
+	if s.For(ip("192.168.1.21")) != nil || s.For(ip("192.168.1.20")) == nil {
+		t.Fatal("hardware addresses used while off")
+	}
+}
