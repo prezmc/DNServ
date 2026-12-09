@@ -84,3 +84,23 @@ func TestStartStop(t *testing.T) {
 		t.Fatal("still answering")
 	}
 }
+
+func TestAllowedClientsOnly(t *testing.T) {
+	p := New(func(string, netip.Addr) (filter.Match, string) {
+		return filter.Match{Blocked: true, Source: "Secret list"}, "Kids"
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.Allowed = func(a netip.Addr) bool { return a.IsPrivate() }
+	get := func(from string) (int, string) {
+		r := httptest.NewRequest("GET", "http://ads.example.com/", nil)
+		r.RemoteAddr = from
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	if code, body := get("203.0.113.5:4000"); code != http.StatusForbidden || strings.Contains(body, "Secret list") {
+		t.Fatalf("outside client: %d %s", code, body)
+	}
+	if code, body := get("192.168.1.20:4000"); code != http.StatusForbidden || !strings.Contains(body, "Secret list") {
+		t.Fatalf("inside client: %d %s", code, body)
+	}
+}

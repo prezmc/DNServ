@@ -22,6 +22,11 @@ type Set struct {
 	// from an ID.
 	byClient map[string]*Group
 	known    map[string]bool
+	// idDev and addrDev name the device that owns each encrypted-DNS ID
+	// and each address, so a device's ID can't be borrowed from another
+	// device's address (see ForClient).
+	idDev   map[string]string
+	addrDev map[netip.Addr]string
 }
 
 // Group is one compiled group.
@@ -59,7 +64,8 @@ func Build(st *store.State) *Set {
 // don't parse are skipped (the API refuses them, so this only matters for
 // hand-edited state).
 func BuildWith(st *store.State, rules []string) *Set {
-	s := &Set{byAddr: map[netip.Addr]*Group{}, byID: map[string]*Group{}, byClient: map[string]*Group{}, known: map[string]bool{}}
+	s := &Set{byAddr: map[netip.Addr]*Group{}, byID: map[string]*Group{}, byClient: map[string]*Group{}, known: map[string]bool{},
+		idDev: map[string]string{}, addrDev: map[netip.Addr]string{}}
 	compiled := s.byID
 	for id, g0 := range st.Groups {
 		g := g0.Shared()
@@ -96,6 +102,12 @@ func BuildWith(st *store.State, rules []string) *Set {
 	for _, d := range st.Devices {
 		for _, id := range d.ClientIDs {
 			s.known[id] = true
+			s.idDev[id] = d.ID
+		}
+		for _, a := range d.Addrs {
+			if ip, err := netip.ParseAddr(a); err == nil {
+				s.addrDev[ip.Unmap()] = d.ID
+			}
 		}
 		g := compiled[d.Group]
 		if g == nil {
@@ -236,9 +248,14 @@ func (s *Set) For(addr netip.Addr) *Group {
 
 // ForClient returns the group of a client that may have sent an
 // encrypted-DNS ID: the ID's device wins over the address.
+//
+// An ID wins over the address, so a phone keeps its filtering on any
+// network, except when the address belongs to a different device: IDs
+// are readable names, and one device (a child's tablet, say) must not get
+// another's filtering by asking with that device's ID.
 func (s *Set) ForClient(addr netip.Addr, id string) *Group {
-	if id != "" && s != nil {
-		if s.known[id] {
+	if id != "" && s != nil && s.known[id] {
+		if owner, ok := s.addrDev[addr.Unmap()]; !ok || owner == s.idDev[id] {
 			return s.byClient[id]
 		}
 	}

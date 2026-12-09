@@ -43,11 +43,13 @@ once. Revoking a token works on every server in the cluster.
 
 Admins can also tick the admin-only rights: users, the cluster, backups
 and the audit log. Think twice before you do: a token with
-those can add users or remove servers.
+those can remove servers or change who can sign in.
 
 Some things always need a person signed in to the dashboard, whatever the
-token can do: making or editing tokens, changing a password, and changing two-factor
-or passkeys. A leaked token can't be used to take over an account.
+token can do: making or editing tokens, adding users, setting passwords
+or roles, changing a password, two-factor or passkeys, setting up single
+sign-on, making join codes, joining another cluster and restoring a
+backup. A leaked token can't be used to take over an account.
 
 ## 2. Your first call
 

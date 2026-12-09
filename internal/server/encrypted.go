@@ -149,7 +149,7 @@ func (s *Server) StartEncrypted(cert tls.Certificate, pick func(*tls.ClientHello
 		// Everything else is the dashboard, so https://<name>/ works on
 		// the standard port as well as on the dashboard's own port.
 		mux.HandleFunc("/", s.serveWeb)
-		hs := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+		hs := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second}
 		go hs.Serve(ln)
 		s.mu.Lock()
 		s.https = append(s.https, hs)

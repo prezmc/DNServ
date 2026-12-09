@@ -174,7 +174,10 @@ Everything DNServ does today, in more detail than the README.
   or `kids-ipad.<server name>` for DNS over TLS or DNS over QUIC (needs a certificate that
   covers that name, such as a wildcard). The device's group, schedules and
   `$client=` rules then follow the ID, whatever address it asks from; a
-  device can have only IDs and no fixed address. The Query log names the
+  device can have only IDs and no fixed address. The one exception: from
+  an address that belongs to a *different* device, that device's own
+  group applies, so a child's tablet can't borrow a parent's ID to get
+  the parent's filtering. The Query log names the
   device by its ID and lists its lookups from any address, the Devices
   page counts them together.
   AdGuard Home ClientIDs come across in the importer.

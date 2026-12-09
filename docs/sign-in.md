@@ -110,10 +110,15 @@ Set it up under **Users > Single sign-on** (admins only):
 **Who can sign in.** A provider account signs in as the DNServ user whose
 username is its email address, if the provider says that address is
 verified, or its username at the provider (Microsoft's
-`preferred_username`). After the first sign-in the two stay linked by the
-provider's own account ID, so a later change of email doesn't matter, and
-another account claiming the same name can't take over. The Users page
-marks linked users **SSO**. **Unlink SSO** removes the link.
+`preferred_username`). Many providers let people change that username
+themselves, so a match by username alone counts only after the person
+also passes DNServ's own two-factor step once, even when the provider is
+trusted for two-factor below; an account that hasn't set up two-factor
+yet signs in with its password first. After the first sign-in the two
+stay linked by the provider's own account ID, so a later change of email
+doesn't matter, and another account claiming the same name can't take
+over. The Users page marks linked users **SSO**. **Unlink SSO** removes
+the link.
 
 To let people in without adding them first, turn on **Add new people as
 viewers** and list the email domains they may come from. New accounts are
@@ -127,7 +132,9 @@ Turning that off later ends every session that skipped it.
 
 Sign-in uses the authorization code flow with PKCE and a nonce. The client
 secret is kept with the user accounts, never shown again, and left out of
-the audit log.
+the audit log. Changing the issuer address clears it, so enter it again.
+Only a person signed in to the dashboard can change single sign-on, not
+an API token.
 
 ## On your phone or tablet's home screen
 

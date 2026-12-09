@@ -150,11 +150,20 @@ func TestForClientID(t *testing.T) {
 	if g := s.ForClient(tv, "kids-ipad"); g == nil || g.ID != "kids" {
 		t.Fatal("the ID's group should apply")
 	}
-	// A known ID wins over the address's group, even with no group of its own...
-	if g := s.ForClient(tv, "my-phone"); g == nil {
+	// A known ID wins over an address no device owns, even with no
+	// group of its own...
+	if g := s.ForClient(netip.MustParseAddr("10.9.9.9"), "my-phone"); g == nil {
 		t.Fatal("the phone's targeted rules should apply by its ID")
 	} else if m, _ := g.Check("social.example", time.Now()); !m.Blocked {
 		t.Fatal("targeted rule by ID not applied")
+	}
+	// ...and from the phone's own address...
+	if g := s.ForClient(netip.MustParseAddr("192.168.1.9"), "my-phone"); g == nil {
+		t.Fatal("the phone's ID should apply from its own address")
+	}
+	// ...but another device can't borrow it: the TV keeps its group.
+	if g := s.ForClient(tv, "my-phone"); g == nil || g.ID != "kids" {
+		t.Fatal("a device's address should win over another device's ID")
 	}
 	// ...and an unknown one is ignored.
 	if g := s.ForClient(tv, "nobody"); g == nil || g.ID != "kids" {
