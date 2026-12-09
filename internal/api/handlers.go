@@ -213,6 +213,9 @@ func (a *API) finishSignIn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "session expired; sign in again")
 		return
 	}
+	if u := a.Store.State().Users[s.UserID]; u != nil {
+		a.ssoLinkPending(s, u)
+	}
 	a.setCookie(w, r, token, auth.AbsoluteTTL)
 	writeJSON(w, http.StatusOK, map[string]any{"stage": s.Stage, "csrf": s.CSRF})
 }

@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/prezmc/dnserv/internal/qexport"
 	"github.com/prezmc/dnserv/internal/store"
@@ -66,7 +68,9 @@ func (a *API) exportTarget(w http.ResponseWriter, r *http.Request) (*store.Query
 	c := &store.QueryExport{Syslog: in.Syslog, SyslogProto: in.SyslogProto, URL: in.URL, Header: in.Header, Only: in.Only}
 	if in.Token != nil {
 		c.Token = *in.Token
-	} else if old := a.Store.State().QueryExport; old != nil {
+	} else if old := a.Store.State().QueryExport; old != nil && sameWebHost(old.URL, in.URL) {
+		// The saved token only goes to the server it was made for: a
+		// new address needs it typed again.
 		c.Token = old.Token
 	}
 	if err := c.Clean(); err != nil {
@@ -106,4 +110,13 @@ func (a *API) exportTest(w http.ResponseWriter, r *http.Request, p *Principal) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// sameWebHost reports whether two web addresses go to the same scheme,
+// host and port.
+func sameWebHost(a, b string) bool {
+	ua, err1 := url.Parse(strings.TrimSpace(a))
+	ub, err2 := url.Parse(strings.TrimSpace(b))
+	return err1 == nil && err2 == nil && ua.Host != "" &&
+		strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }

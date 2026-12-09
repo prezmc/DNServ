@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -349,6 +350,15 @@ func (c *Cluster) rpcJoin(w http.ResponseWriter, r *http.Request) {
 	st := c.st.State()
 	if st.Cluster.CAKey == "" {
 		replyErr(w, store.ErrUnavailable)
+		return
+	}
+	// Check the code before signing anything or writing to the log: this
+	// endpoint needs no certificate, so anyone who can reach the cluster
+	// port could otherwise fill the Raft log with failed joins. The
+	// replicated join op checks it again.
+	if jc := st.Cluster.JoinCodes[req.CodeID]; jc == nil || !time.Now().Before(jc.ExpiresAt) ||
+		subtle.ConstantTimeCompare([]byte(jc.Hash), []byte(auth.HashToken(req.Secret))) != 1 {
+		replyErr(w, store.ErrBadJoinCode)
 		return
 	}
 	// The certificate is made first so the join pins it.
