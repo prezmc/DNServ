@@ -148,3 +148,113 @@ func TestDockerReplace(t *testing.T) {
 		t.Fatalf("after rollback: %q", got)
 	}
 }
+
+// pushAs builds a tiny DNServ-named image that behaves as told and
+// pushes it to the local registry under each of tags.
+func pushAs(t *testing.T, rev, cmd string, tags ...string) {
+	dir := t.TempDir()
+	df := "FROM alpine:3.22\nLABEL org.opencontainers.image.revision=" + rev + "\nHEALTHCHECK --interval=1s --start-period=1s CMD test -f /tmp/up\nCMD [\"sh\",\"-c\",\"" + cmd + "\"]\n"
+	if err := os.WriteFile(dir+"/Dockerfile", []byte(df), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sh(t, "docker", "build", "-q", "-t", "127.0.0.1:5000/dnserv:build-"+rev[:7], dir)
+	for _, tag := range tags {
+		sh(t, "docker", "tag", "127.0.0.1:5000/dnserv:build-"+rev[:7], "127.0.0.1:5000/dnserv:"+tag)
+		sh(t, "docker", "push", "-q", "127.0.0.1:5000/dnserv:"+tag)
+	}
+}
+
+// The updater moves itself to the image and channel its DNServ follows,
+// keeping its own settings, and a new updater removes the one it
+// replaced.
+func TestDockerSelfUpdate(t *testing.T) {
+	if _, err := os.Stat("/var/run/docker.sock"); err != nil {
+		t.Skip("no Docker")
+	}
+	const name = "updself-updater"
+	cleanup := func() {
+		out, _ := exec.Command("docker", "ps", "-aq", "--filter", "name=updself").Output()
+		for _, id := range strings.Fields(string(out)) {
+			exec.Command("docker", "rm", "-f", id).Run()
+		}
+		exec.Command("docker", "rm", "-f", "updtest-registry").Run()
+		exec.Command("docker", "volume", "rm", "updself-sock").Run()
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	sh(t, "docker", "run", "-d", "--name", "updtest-registry", "-p", "5000:5000", "registry:2")
+	time.Sleep(2 * time.Second)
+
+	good := "trap 'exit 0' TERM; touch /tmp/up; sleep 3600 & wait"
+	// Releases (:stable) are at r1; every change (:latest) at r2.
+	pushAs(t, r1, good, "stable", "latest")
+	pushAs(t, r2, good, "latest")
+	sh(t, "docker", "pull", "-q", "localhost:5000/dnserv:stable")
+	sh(t, "docker", "pull", "-q", "localhost:5000/dnserv:latest")
+	sh(t, "docker", "run", "-d", "--name", "updself", "-v", "updself-sock:"+SocketDir, "localhost:5000/dnserv:stable")
+	// The updater, as older setups made it: on :latest while DNServ
+	// follows :stable. "sh -c ... -updater" makes it look like one.
+	run := func(cname, ref string) string {
+		return sh(t, "docker", "run", "-d", "--name", cname, "--restart", "unless-stopped", "--no-healthcheck",
+			"-l", "com.example.mine=yes", "-e", "KEEP=1", "-v", "updself-sock:"+SocketDir,
+			ref, "sh", "-c", good, "-updater")
+	}
+	old := run(name, "localhost:5000/dnserv:latest")
+
+	d := NewDocker("/var/run/docker.sock")
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx := context.Background()
+	s := &Sidecar{Docker: d, Self: old, Log: log, HealthWait: 40 * time.Second, Poll: 500 * time.Millisecond, LeaveDelay: time.Second}
+	if err := s.updateSelf(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f := `{{.Config.Image}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "com.example.mine"}} {{.HostConfig.RestartPolicy.Name}} {{.State.Running}} {{.Config.Cmd}} {{range .Config.Env}}{{.}},{{end}} {{range .Mounts}}{{.Name}},{{end}}`
+	got := sh(t, "docker", "inspect", "-f", f, name)
+	if !strings.HasPrefix(got, "localhost:5000/dnserv:stable "+r1+" yes unless-stopped true [sh -c ") || !strings.Contains(got, "-updater]") || !strings.Contains(got, "KEEP=1,") || !strings.Contains(got, "updself-sock,") {
+		t.Fatalf("after self-update: %q", got)
+	}
+	if n := sh(t, "docker", "ps", "-aq", "--filter", "id="+old); n != "" {
+		t.Fatal("the replaced updater is still there")
+	}
+	// Again: nothing to do.
+	cur := sh(t, "docker", "inspect", "-f", "{{.Id}}", name)
+	s2 := &Sidecar{Docker: d, Self: cur, Log: log, TidyDelay: time.Millisecond, LeaveDelay: time.Second}
+	if err := s2.updateSelf(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if now := sh(t, "docker", "inspect", "-f", "{{.Id}}", name); now != cur {
+		t.Fatal("replaced although current")
+	}
+
+	// A replaced updater still around (it removes itself only after a
+	// while): the new one still finds its DNServ, then removes it.
+	parked := run(name+"-old-1", "localhost:5000/dnserv:latest")
+	if st := s2.Status(ctx); st.Target != "updself" || st.Error != "" || !st.SelfUpdate {
+		t.Fatalf("status with the old updater still there: %+v", st)
+	}
+	s2.Tidy(ctx)
+	if n := sh(t, "docker", "ps", "-aq", "--filter", "id="+parked); n != "" {
+		t.Fatal("Tidy left the replaced updater")
+	}
+	if now := sh(t, "docker", "inspect", "-f", "{{.State.Running}}", name); now != "true" {
+		t.Fatal("Tidy touched the running updater")
+	}
+
+	// The one-line setup, run again, brings an older updater (one that
+	// can't update itself) onto DNServ's image.
+	sh(t, "docker", "rm", "-f", name)
+	run(name, "localhost:5000/dnserv:latest")
+	u, err := d.Inspect(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshUpdater(ctx, d, u, "localhost:5000/dnserv:stable", os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh(t, "docker", "inspect", "-f", f, name); !strings.HasPrefix(got, "localhost:5000/dnserv:stable "+r1+" yes unless-stopped true [sh -c ") || !strings.Contains(got, "KEEP=1,") {
+		t.Fatalf("after setup again: %q", got)
+	}
+	if n := sh(t, "docker", "ps", "-aq", "--filter", "name="+name+"-old"); n != "" {
+		t.Fatal("setup left the old updater")
+	}
+}

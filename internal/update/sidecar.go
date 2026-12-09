@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,9 @@ import (
 //     mounting that volume, or named in DNSERV_UPDATER_TARGET);
 //   - it only ever pulls the image reference that container was created
 //     from, so nothing it is told can make it run a different image;
+//   - after updating that container it moves itself to the same image
+//     (see updateSelf), so it never falls behind the DNServ it looks
+//     after and follows the same channel;
 //   - a replacement that doesn't come up healthy is undone, and the old
 //     container is started again.
 
@@ -65,15 +69,18 @@ func (j *Job) Running() bool {
 
 // SidecarStatus is what the updater reports.
 type SidecarStatus struct {
-	Version   string    `json:"version"`
-	Target    string    `json:"target,omitempty"` // container name
-	Image     string    `json:"image,omitempty"`  // reference it runs from
-	Revision  string    `json:"revision,omitempty"`
-	Created   time.Time `json:"created,omitzero"` // of the running image
-	Pinned    bool      `json:"pinned,omitempty"` // image@sha256:..., never updated
-	Error     string    `json:"error,omitempty"`  // can't find or read its container
-	Job       *Job      `json:"job,omitempty"`
-	CheckedAt time.Time `json:"checked_at"`
+	Version  string    `json:"version"`
+	Target   string    `json:"target,omitempty"` // container name
+	Image    string    `json:"image,omitempty"`  // reference it runs from
+	Revision string    `json:"revision,omitempty"`
+	Created  time.Time `json:"created,omitzero"` // of the running image
+	Pinned   bool      `json:"pinned,omitempty"` // image@sha256:..., never updated
+	// SelfUpdate is true for updaters that keep themselves up to date
+	// (older ones never replaced their own container).
+	SelfUpdate bool      `json:"self_update,omitempty"`
+	Error      string    `json:"error,omitempty"` // can't find or read its container
+	Job        *Job      `json:"job,omitempty"`
+	CheckedAt  time.Time `json:"checked_at"`
 }
 
 // Sidecar is the updater's state.
@@ -92,6 +99,19 @@ type Sidecar struct {
 	HealthWait time.Duration
 	// Poll is how often health is checked (default 2s).
 	Poll time.Duration
+	// JobFile keeps the last job, so it is still reported after the
+	// updater replaced itself (empty: not kept).
+	JobFile string
+	// SelfDelay is how long after an update the updater waits before
+	// moving itself to the new image, so DNServ reads the result first
+	// (default 10s).
+	SelfDelay time.Duration
+	// TidyDelay is how long a new updater waits before removing the one
+	// it replaced, which first checks the new one runs (default 45s).
+	TidyDelay time.Duration
+	// LeaveDelay is how long a replaced updater waits for the new one
+	// to remove it before removing itself (default 2 minutes).
+	LeaveDelay time.Duration
 
 	// addVolume, set only by the installer (dnserv -install-updater), is
 	// a named volume to mount at SocketDir in the replacement, so the
@@ -101,6 +121,23 @@ type Sidecar struct {
 
 	mu  sync.Mutex
 	job *Job
+	// relisten opens the socket again (set by Serve), for when a
+	// replacement that took it over is undone.
+	relisten func() error
+}
+
+// selfID is this container's ID or name.
+func (s *Sidecar) selfID() string {
+	if s.Self != "" {
+		return s.Self
+	}
+	h, _ := os.Hostname()
+	return h
+}
+
+// isUpdater reports whether c runs an updater (dnserv -updater).
+func isUpdater(c *Container) bool {
+	return slices.Contains(c.Config.Cmd, "-updater")
 }
 
 // findTarget returns the container to update.
@@ -112,10 +149,7 @@ func (s *Sidecar) findTarget(ctx context.Context) (*Container, error) {
 		}
 		return c, nil
 	}
-	self := s.Self
-	if self == "" {
-		self, _ = os.Hostname()
-	}
+	self := s.selfID()
 	me, err := s.Docker.Inspect(ctx, self)
 	if err != nil {
 		return nil, fmt.Errorf("can't find the updater's own container (%s) to work out which DNServ to look after; set DNSERV_UPDATER_TARGET: %w", self, err)
@@ -133,21 +167,30 @@ func (s *Sidecar) findTarget(ctx context.Context) (*Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	var others []string
+	// Other updaters on the volume are this one's predecessor or
+	// successor for the few seconds the updater replaces itself.
+	var others []*Container
 	for _, id := range ids {
-		if id != me.ID {
-			others = append(others, id)
+		if id == me.ID {
+			continue
+		}
+		c, err := s.Docker.Inspect(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !isUpdater(c) {
+			others = append(others, c)
 		}
 	}
 	if len(others) != 1 {
 		return nil, fmt.Errorf("%d containers besides the updater use volume %s; it must be exactly one, or set DNSERV_UPDATER_TARGET", len(others), vol)
 	}
-	return s.Docker.Inspect(ctx, others[0])
+	return others[0], nil
 }
 
 // Status describes the target and the last job.
 func (s *Sidecar) Status(ctx context.Context) SidecarStatus {
-	st := SidecarStatus{Version: s.Version, CheckedAt: time.Now()}
+	st := SidecarStatus{Version: s.Version, SelfUpdate: true, CheckedAt: time.Now()}
 	s.mu.Lock()
 	if s.job != nil {
 		j := *s.job
@@ -264,6 +307,178 @@ func (s *Sidecar) finish(state, msg string) {
 	} else {
 		s.Log.Error("update didn't go through", "state", state, "detail", msg)
 	}
+	s.saveJob()
+}
+
+// saveJob writes the last job to JobFile.
+func (s *Sidecar) saveJob() {
+	if s.JobFile == "" {
+		return
+	}
+	s.mu.Lock()
+	b, err := json.Marshal(s.job)
+	s.mu.Unlock()
+	if err != nil {
+		return
+	}
+	tmp := s.JobFile + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err == nil {
+		err = os.Rename(tmp, s.JobFile)
+	}
+	if err != nil {
+		s.Log.Debug("couldn't keep the last update's result", "err", err)
+	}
+}
+
+// LoadJob reads the last job from JobFile: what the updater this one
+// replaced did last. A job it left unfinished is reported as failed.
+func (s *Sidecar) LoadJob() {
+	if s.JobFile == "" {
+		return
+	}
+	b, err := os.ReadFile(s.JobFile)
+	if err != nil {
+		return
+	}
+	var j Job
+	if json.Unmarshal(b, &j) != nil || j.Started.IsZero() {
+		return
+	}
+	if j.Running() {
+		j.State, j.Message, j.Finished = JobFailed, "the updater restarted in the middle of this update", time.Now()
+	}
+	s.mu.Lock()
+	if s.job == nil {
+		s.job = &j
+	}
+	s.mu.Unlock()
+}
+
+// updateSelf moves the updater to the image its DNServ container now
+// follows (same image, same channel), the same way it replaces DNServ:
+// its own settings are kept, and the new one must keep running or it is
+// removed and this one carries on. A container can't stop itself and
+// then start its successor, so this one steps aside under another name,
+// starts the new one, and is removed once that one has started (Tidy),
+// or removes itself.
+func (s *Sidecar) updateSelf(ctx context.Context) error {
+	target, err := s.findTarget(ctx)
+	if err != nil {
+		return err
+	}
+	want := tracked(target)
+	// Only ever a DNServ image by name: this container holds the
+	// Docker socket.
+	if strings.Contains(want, "@") || !isDNServImage(want) {
+		return nil
+	}
+	me, err := s.Docker.Inspect(ctx, s.selfID())
+	if err != nil {
+		return fmt.Errorf("can't find the updater's own container: %w", err)
+	}
+	if strings.Contains(me.Config.Image, "@") {
+		return nil // pinned by its owner
+	}
+	if err := s.Docker.Pull(ctx, want); err != nil {
+		return err
+	}
+	newImg, err := s.Docker.InspectImage(ctx, want)
+	if err != nil {
+		return err
+	}
+	if newImg.ID == me.Image && me.Config.Image == want {
+		return nil
+	}
+	base, err := s.Docker.InspectImage(ctx, me.Image)
+	if err != nil {
+		base = newImg
+	}
+	body, err := recreateBody(me, base, want, newImg.ID, want, "")
+	if err != nil {
+		return err
+	}
+	name := me.Name
+	parked := fmt.Sprintf("%s-old-%d", name, time.Now().Unix())
+	s.Log.Info("updating the updater", "container", name, "image", want)
+	if err := s.Docker.Rename(ctx, me.ID, parked); err != nil {
+		return err
+	}
+	back := func(id string) {
+		bg, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if id != "" {
+			_ = s.Docker.ForceRemove(bg, id)
+		}
+		if err := s.Docker.Rename(bg, me.ID, name); err != nil {
+			s.Log.Error("couldn't take the updater's name back", "err", err)
+		}
+		if s.relisten != nil {
+			if err := s.relisten(); err != nil {
+				s.Log.Error("couldn't open the updater's socket again", "err", err)
+			}
+		}
+	}
+	id, err := s.Docker.Create(ctx, name, body)
+	if err != nil {
+		back("")
+		return fmt.Errorf("couldn't create the new updater: %w", err)
+	}
+	if err := s.Docker.Start(ctx, id); err != nil {
+		back(id)
+		return fmt.Errorf("couldn't start the new updater: %w", err)
+	}
+	if err := s.waitHealthy(ctx, id); err != nil {
+		back(id)
+		return fmt.Errorf("the new updater %w", err)
+	}
+	s.Log.Info("the new updater is running; this one steps aside", "container", parked)
+	// The new one removes this one; in case it can't (a version from
+	// before it did), this one goes by itself.
+	leave := s.LeaveDelay
+	if leave <= 0 {
+		leave = 2 * time.Minute
+	}
+	time.Sleep(leave)
+	return s.Docker.ForceRemove(ctx, me.ID)
+}
+
+// Tidy removes the updater this one replaced (see updateSelf), and its
+// image when nothing else uses it. It runs once, a little after start.
+func (s *Sidecar) Tidy(ctx context.Context) {
+	delay := s.TidyDelay
+	if delay <= 0 {
+		delay = 45 * time.Second
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(delay):
+	}
+	me, err := s.Docker.Inspect(ctx, s.selfID())
+	if err != nil {
+		return
+	}
+	list, err := s.Docker.Containers(ctx, true)
+	if err != nil {
+		return
+	}
+	for _, c := range list {
+		if c.ID == me.ID || !strings.HasPrefix(c.Name(), me.Name+"-old-") {
+			continue
+		}
+		old, err := s.Docker.Inspect(ctx, c.ID)
+		if err != nil || !isUpdater(old) {
+			continue
+		}
+		if err := s.Docker.ForceRemove(ctx, old.ID); err != nil {
+			s.Log.Warn("couldn't remove the replaced updater", "container", old.Name, "err", err)
+			continue
+		}
+		s.Log.Info("removed the replaced updater", "container", old.Name)
+		if old.Image != me.Image {
+			_ = s.Docker.RemoveImage(ctx, old.Image)
+		}
+	}
 }
 
 func (s *Sidecar) run(rev, ch string) {
@@ -271,6 +486,17 @@ func (s *Sidecar) run(rev, ch string) {
 	defer cancel()
 	state, msg := s.Replace(ctx, Request{Revision: rev, Channel: ch})
 	s.finish(state, msg)
+	// Not after a rollback: that goes back from a version that was bad.
+	if rev == "" && (state == JobDone || state == JobUpToDate) {
+		delay := s.SelfDelay
+		if delay <= 0 {
+			delay = 10 * time.Second
+		}
+		time.Sleep(delay)
+		if err := s.updateSelf(ctx); err != nil {
+			s.Log.Warn("the updater couldn't update itself; it keeps running as it is", "err", err)
+		}
+	}
 }
 
 // Replace pulls the target's image and, if it changed, swaps the
@@ -574,15 +800,23 @@ func (s *Sidecar) Serve(ctx context.Context, path string, uid, gid int) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
+	listen := func() (net.Listener, error) {
+		_ = os.Remove(path)
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.Chown(path, uid, gid); err != nil {
+			s.Log.Warn("couldn't hand the socket to DNServ's user", "err", err)
+		}
+		if err := os.Chmod(path, 0o660); err != nil {
+			ln.Close()
+			return nil, err
+		}
+		return ln, nil
+	}
+	ln, err := listen()
 	if err != nil {
-		return err
-	}
-	if err := os.Chown(path, uid, gid); err != nil {
-		s.Log.Warn("couldn't hand the socket to DNServ's user", "err", err)
-	}
-	if err := os.Chmod(path, 0o660); err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
@@ -605,6 +839,15 @@ func (s *Sidecar) Serve(ctx context.Context, path string, uid, gid int) error {
 		writeJSON(w, http.StatusAccepted, j)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	// A replacement that took the socket over was undone: take it back.
+	s.relisten = func() error {
+		ln, err := listen()
+		if err != nil {
+			return err
+		}
+		go func() { _ = srv.Serve(ln) }()
+		return nil
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

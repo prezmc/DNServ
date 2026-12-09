@@ -75,12 +75,16 @@ func newUpdates(cl *cluster.Cluster, st *store.Store, dataDir string, ready func
 func runUpdater(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	sock := envOr("DNSERV_UPDATER_SOCKET", update.SocketPath)
 	s := &update.Sidecar{
 		Docker:  update.NewDocker(envOr("DOCKER_SOCKET", "/var/run/docker.sock")),
 		Version: version,
 		Target:  os.Getenv("DNSERV_UPDATER_TARGET"),
+		JobFile: filepath.Join(filepath.Dir(sock), "last-job.json"),
 		Log:     log.With("component", "updater"),
 	}
+	s.LoadJob()
+	go s.Tidy(ctx)
 	st := s.Status(ctx)
 	if st.Error != "" {
 		log.Warn("updater can't see its DNServ container yet", "err", st.Error)
@@ -88,7 +92,7 @@ func runUpdater(log *slog.Logger) error {
 		log.Info("updater looking after", "container", st.Target, "image", st.Image)
 	}
 	// 65532 is the dnserv user and group in the image.
-	return s.Serve(ctx, envOr("DNSERV_UPDATER_SOCKET", update.SocketPath), 65532, 65532)
+	return s.Serve(ctx, sock, 65532, 65532)
 }
 
 // registryFromEnv reads DNSERV_UPDATE_REGISTRY: a registry to ask instead

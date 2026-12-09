@@ -203,7 +203,10 @@ step('the menu search finds a device and checks, blocks and allows a domain', as
   await until('the block', async () => (await lookup(node.dnsPort, 'x.ads.searchme.test')).a[0] === '0.0.0.0');
   await dlg.getByRole('button', { name: 'Remove rule' }).click();
   await dlg.getByText(/is not blocked/).waitFor();
-  await dlg.getByRole('button', { name: 'Close' }).click();
+  // The X in the title row closes it too (long dialogs scroll past the
+  // Close button at the bottom).
+  await dlg.locator('.dlg-head').getByRole('button', { name: 'Close' }).click();
+  await dlg.waitFor({ state: 'detached' });
 });
 
 step('a blocklist added in Settings downloads and blocks', async () => {

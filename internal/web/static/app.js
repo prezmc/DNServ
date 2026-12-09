@@ -5186,11 +5186,19 @@ function roleSelect(current, picker) {
     h('option', { value: 'admin', selected: current === 'admin' }, 'Admin: everything, including users'));
 }
 
+// dialog opens a modal. Its title row stays at the top while a long
+// dialog scrolls, with an X to close it from there.
 function dialog(title, kids) {
-  const d = h('dialog', {}, h('h2', {}, title), kids);
+  const x = h('button', { type: 'button', class: 'dlg-x', 'aria-label': 'Close', title: 'Close', onclick: () => d.close() }, '\u00d7');
+  const d = h('dialog', {}, h('div', { class: 'dlg-head' }, h('h2', {}, title), x), kids);
   d.addEventListener('close', () => d.remove());
   document.body.append(d);
   d.showModal();
+  // Start where it did before the X existed: on the first field or button.
+  if (document.activeElement === x) {
+    const first = [...d.querySelectorAll('input, select, textarea, button, a[href]')].find(e => e !== x && !e.disabled && e.offsetParent !== null);
+    if (first) first.focus({ preventScroll: true });
+  }
   return d;
 }
 
@@ -5852,7 +5860,7 @@ async function updatesPage(main) {
         n.created ? h('span', { class: 'muted small' }, ' ' + new Date(n.created).toLocaleDateString()) : null)),
       h('td', {}, !n.reachable ? '' : n.behind ? h('span', { class: 'badge warn' }, 'Update available') : rel ? h('span', { class: 'badge ok' }, 'Up to date') : ''),
       h('td', { class: 'small' }, !n.reachable ? (n.error || '') : n.updater
-        ? (n.updater.error ? h('span', { class: 'warn-text' }, n.updater.error) : n.updater.pinned ? h('span', { class: 'muted' }, 'Pinned to one version') : h('span', {}, h('span', { class: 'dot ok' }), ' One-click updates on'))
+        ? (n.updater.error ? h('span', { class: 'warn-text' }, n.updater.error) : n.updater.pinned ? h('span', { class: 'muted' }, 'Pinned to one version') : h('span', {}, h('span', { class: 'dot ok' }), ' One-click updates on', n.updater.self_update ? null : h('span', { class: 'warn-text' }, 'Updater is out of date (below)')))
         : h('span', { class: 'warn-text' }, 'Needs one-time setup (below)'))));
     out.push(h('div', { class: 'card' }, h('h2', {}, nodes.length > 1 ? 'Servers' : 'This server'),
       h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Server'), h('th', {}, 'Version'), h('th', {}, ''), h('th', {}, 'Updates'))), h('tbody', {}, rows)))));
@@ -5867,6 +5875,18 @@ async function updatesPage(main) {
         h('div', { class: 'row' }, h('button', { type: 'button', onclick: (ev) => navigator.clipboard.writeText(SETUP_CMD).then(() => { ev.target.textContent = 'Copied'; }) }, 'Copy command')),
         h('p', { class: 'muted small' }, 'It starts the updater and restarts DNServ connected to it, keeping all settings (DNS on that server stops for a few seconds; do one server at a time). Your compose file isn’t changed. After that, updates happen here. The updater has no network port and can only update the DNServ container next to it, but it holds the Docker socket, which gives full control of that server’s Docker.',
           ' Rather not? Skip it: this page still tells you when a new version is out. ', h('a', { href: 'https://github.com/prezmc/DNServ/blob/main/docs/updates.md', target: '_blank', rel: 'noopener' }, 'More about updates'))));
+    }
+
+    // Updaters from before they kept themselves current.
+    const stale = nodes.filter(n => n.reachable && n.updater && !n.updater.error && !n.updater.pinned && !n.updater.self_update);
+    if (stale.length) {
+      const names = stale.map(n => n.name);
+      out.push(h('div', { class: 'card' }, h('h2', {}, 'Bring the updater up to date'),
+        h('p', {}, 'The updater on ', h('b', {}, names.join(' and ')), ' is an older version that never updates itself. Newer updaters move to the same version as DNServ after every update, so this is needed only once. Sign in to ',
+          names.length > 1 ? 'each of those servers' : 'that server', ' and paste the same one line as for setting it up:'),
+        h('pre', { class: 'pre' }, h('code', {}, SETUP_CMD)),
+        h('div', { class: 'row' }, h('button', { type: 'button', onclick: (ev) => navigator.clipboard.writeText(SETUP_CMD).then(() => { ev.target.textContent = 'Copied'; }) }, 'Copy command')),
+        h('p', { class: 'muted small' }, 'It only replaces the updater container; DNServ and its DNS keep running. Updating the ', h('code', {}, 'dnserv-updater'), ' container from a container dashboard does the same.')));
     }
 
     // Preferences.

@@ -103,6 +103,7 @@ type Container struct {
 	} `json:"State"`
 	Config struct {
 		Image       string            `json:"Image"` // the reference it was created from
+		Cmd         []string          `json:"Cmd"`
 		Labels      map[string]string `json:"Labels"`
 		StopTimeout *int              `json:"StopTimeout"`
 	} `json:"Config"`
@@ -242,6 +243,11 @@ func (d *Docker) Rename(ctx context.Context, id, name string) error {
 // Remove deletes a container (it must be stopped).
 func (d *Docker) Remove(ctx context.Context, id string) error {
 	return d.do(ctx, http.MethodDelete, "/containers/"+id, nil, nil, nil)
+}
+
+// ForceRemove deletes a container, stopping it first if it runs.
+func (d *Docker) ForceRemove(ctx context.Context, id string) error {
+	return d.do(ctx, http.MethodDelete, "/containers/"+id, url.Values{"force": {"1"}}, nil, nil)
 }
 
 // RemoveImage deletes an image if nothing uses it (errors are ignored by
