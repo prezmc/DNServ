@@ -82,6 +82,7 @@ Then add the second server as your router's second DNS server. For a trusted cer
 | [Making a release](docs/releasing.md) | For the maintainer: cut a numbered release with one button |
 | [Clustering](docs/clustering.md) | Nodes, witnesses, leader controls and recovery |
 | [Two-server guide](docs/deploy-two-servers.md) | Step-by-step deploy with names, HTTPS and passkeys, and failure scenarios |
+| [Running on AWS](docs/deploy-aws.md) | EC2 cluster for clients on known public addresses: sizing, security groups, allowed networks |
 | [Two floating DNS addresses](docs/floating-dns-addresses.md) | More than two nodes behind keepalived |
 | [Filtering](docs/filtering.md) | Rule syntax, blocked services, safe search, stopping bypass |
 | [Devices that change address](docs/devices.md) | Keep names, groups and history by hardware (MAC) address |

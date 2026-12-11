@@ -35,6 +35,7 @@ Next steps:
 - **A second server:** follow the [two-server guide](deploy-two-servers.md).
 - **HTTPS and a name for the dashboard:** see [Dashboard HTTPS](https.md).
 - **Passkeys:** see [Signing in](sign-in.md#passkeys).
+- **On AWS:** see [Running on AWS](deploy-aws.md).
 
 ## Update
 
