@@ -2,7 +2,7 @@ module github.com/prezmc/dnserv
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
@@ -15,8 +15,9 @@ require (
 	github.com/hashicorp/raft-boltdb/v2 v2.4.2
 	github.com/hirochachacha/go-smb2 v1.1.0
 	github.com/miekg/dns v1.1.73
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	github.com/quic-go/quic-go v0.66.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sync v0.25.0
 	gopkg.in/yaml.v3 v3.0.1
@@ -183,7 +184,6 @@ require (
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pquerna/otp v1.5.0 // indirect
-	github.com/quic-go/quic-go v0.66.0 // indirect
 	github.com/regfish/regfish-dnsapi-go v0.1.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/sacloud/api-client-go v0.3.5 // indirect
