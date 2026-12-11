@@ -54,5 +54,6 @@ services:
 
 volumes:
   dnserv-data:
-    name: ${DNSERV_VOLUME:-}   # empty: the usual name; set in .env to keep using an existing volume
+    # Usually <folder>_dnserv-data. Set DNSERV_VOLUME in .env to keep using an existing volume.
+    name: ${DNSERV_VOLUME:-${COMPOSE_PROJECT_NAME:?your Docker Compose is too old - update it, or set DNSERV_VOLUME in .env}_dnserv-data}
   dnserv-updater:
