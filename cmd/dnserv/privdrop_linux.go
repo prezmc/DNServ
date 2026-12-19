@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 )
 
@@ -33,9 +34,27 @@ func dropRoot(log *slog.Logger, dirs ...string) {
 			return
 		}
 	}
+	// Groups first, so the write check below sees the same groups the
+	// server will run with. Root keeps its capabilities either way.
 	if err := syscall.Setgroups([]int{appGID}); err != nil {
 		log.Warn("can't drop root; carrying on as root", "err", err)
 		return
+	}
+	// Owning a folder isn't always enough. A Synology shared folder (and
+	// some other NAS shares) carries its own access list, which can still
+	// refuse the owner after the chown above. Check that the dnserv user
+	// can really write, try to fix it, and stay root if it still can't:
+	// root can write there, and the server keeps running instead of
+	// stopping at "mkdir /data/cluster: permission denied".
+	for _, dir := range dirs {
+		if writableAs(dir) {
+			continue
+		}
+		if err := grantOwner(dir); err != nil || !writableAs(dir) {
+			log.Warn("the dnserv user can't write to the data folder even though it owns it (a NAS access list?); carrying on as root. To run as the usual user, give the folder to it on the host: sudo chown -R 65532:65532 <folder>", "dir", dir, "err", err)
+			return
+		}
+		log.Info("gave the dnserv user write access to the data folder", "dir", dir)
 	}
 	if err := syscall.Setgid(appGID); err != nil {
 		log.Warn("can't drop root; carrying on as root", "err", err)
@@ -78,4 +97,55 @@ func owned(p string) bool {
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == appUID && st.Gid == appGID
+}
+
+// writableAs reports whether the dnserv user can create entries in dir.
+// It checks as that user (through the thread's file system user and group,
+// which Linux uses for permission checks) without leaving root.
+func writableAs(dir string) bool {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	syscall.Setfsgid(appGID)
+	syscall.Setfsuid(appUID)
+	defer func() {
+		syscall.Setfsuid(0)
+		syscall.Setfsgid(0)
+	}()
+	probe := filepath.Join(dir, ".dnserv-write-check")
+	err := os.Mkdir(probe, 0o700)
+	if err == nil {
+		os.Remove(probe)
+	}
+	return err == nil || errors.Is(err, fs.ErrExist)
+}
+
+// grantOwner adds the owner's read and write bits (and search, for
+// folders) across dir. On a Synology share, changing the mode from Linux
+// replaces the folder's access list with plain permissions, which is what
+// lets the owner in. Nothing else is opened up: group and other bits stay
+// as they are.
+func grantOwner(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		want := fi.Mode().Perm() | 0o600
+		if d.IsDir() {
+			want |= 0o100
+		}
+		if want == fi.Mode().Perm() {
+			return nil
+		}
+		return os.Chmod(p, want)
+	})
 }
