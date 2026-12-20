@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -39,6 +40,8 @@ type macs struct {
 	table   *neighbors.Table
 	sidecar *update.Client
 	log     *slog.Logger
+
+	direct atomic.Bool // own address on the network: no helper needed
 
 	mu     sync.Mutex
 	note   string
@@ -76,7 +79,8 @@ func (m *macs) Set(on bool) {
 // Run reads the helper's table and follows the setting until ctx ends.
 func (m *macs) Run(ctx context.Context) {
 	stop := make(chan struct{})
-	go m.table.Watch(stop)
+	m.direct.Store(neighbors.OwnAddress())
+	go m.table.Watch(stop, neighbors.ReadOwn)
 	defer close(stop)
 	for {
 		select {
@@ -91,6 +95,19 @@ func (m *macs) Run(ctx context.Context) {
 // sync starts or removes the helper through the updater. Without an
 // updater nothing changes here: the owner adds the helper by hand.
 func (m *macs) sync(ctx context.Context, on bool) {
+	// With its own address on the network (macvlan, ipvlan, no
+	// container), DNServ reads its own table and needs no helper. One
+	// that is already there (added by hand, or started before) is left
+	// alone; its rows only add to DNServ's own.
+	if m.direct.Load() {
+		m.mu.Lock()
+		m.note = ""
+		m.mu.Unlock()
+		if on {
+			m.log.Info("hardware addresses: reading this server's own neighbor table; no helper needed")
+		}
+		return
+	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	st, err := m.sidecar.Status(cctx)
@@ -126,7 +143,7 @@ func (m *macs) sync(ctx context.Context, on bool) {
 func (m *macs) Status() api.MACStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return api.MACStatus{Status: m.table.Status(), Helper: m.helper, Note: m.note}
+	return api.MACStatus{Status: m.table.Status(), Helper: m.helper, Note: m.note, Direct: m.direct.Load()}
 }
 
 // peerMACStatus asks a node about its hardware address helper.

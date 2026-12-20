@@ -117,30 +117,8 @@ services:
         ipv4_address: 192.168.1.53            # <- DNServ's own address
     volumes:
       - /volume1/docker/dnserv/data:/data     # <- the folder from step 1, same spelling
-      - dnserv-updater:/run/dnserv-updater    # shared with the helper below
     environment:
       - TZ=Europe/London                      # <- your time zone
-
-  # Optional: tell devices apart by hardware (MAC) address, so a device
-  # keeps its name when your router gives it a new IP address. Turn it on
-  # under Devices & groups. Delete this block if you don't want it.
-  dnserv-neighbors:
-    image: prezmcmahon/dnserv:stable         # same image as dnserv above
-    container_name: dnserv-neighbors
-    restart: unless-stopped
-    command: ["-neighbors"]
-    network_mode: host
-    user: "0:0"
-    cap_drop: [ALL]
-    read_only: true
-    security_opt: ["no-new-privileges:true"]
-    healthcheck:
-      disable: true
-    volumes:
-      - dnserv-updater:/run/dnserv-updater
-
-volumes:
-  dnserv-updater:
 
 networks:
   lan:
@@ -162,13 +140,12 @@ Then:
 There are no ports to map: on its own address DNServ uses the normal ones
 (53, 8080, 443, 853, 8081).
 
-**About the hardware address helper on macvlan:** the helper reads the
-NAS's own neighbor table. With DNServ on its own macvlan address, your
-devices talk to DNServ directly, not to the NAS, so the NAS's table may
-only list devices the NAS itself talks to. After turning it on, check the
-count under **Devices & groups**: if it lists few addresses, devices that
-change IP address are better kept apart with a DHCP reservation in your
-router (see [Devices that change IP address](devices.md)).
+**Telling devices apart by hardware (MAC) address** (so a device keeps
+its name when your router gives it a new IP address) needs nothing extra
+here: turn it on under **Devices & groups**. On its own address DNServ
+sees your devices directly and reads their hardware addresses itself; the
+`dnserv-neighbors` helper container that other setups use isn't needed.
+If you added it earlier, you can remove it.
 
 ## 4. Finish in the browser
 

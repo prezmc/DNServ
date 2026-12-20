@@ -52,9 +52,19 @@ the network, or set it to change regularly (Android's "Non-persistent
 randomization", iOS's "Rotating" Private Wi-Fi Address). The device's
 dialog says when an address is a private one.
 
+### Servers with their own address (no helper)
+
+When DNServ has its own address on your network (a macvlan or ipvlan
+Docker network, as in the [Synology guide](install-synology.md), or
+DNServ running without a container), devices talk to it directly, so it
+reads hardware addresses from its own neighbor table and needs no helper.
+The Devices page says **Sees devices directly** for that server. Only
+rows learned on a network interface count; Docker's own plumbing (veth
+pairs, Docker bridges), loopback and tunnels are ignored.
+
 ### The helper
 
-DNServ runs on a Docker bridge network and can't see the server's
+On the usual Docker bridge network, DNServ can't see the server's
 neighbor table itself. A small helper container does: `dnserv -neighbors`,
 on the same image.
 
@@ -109,8 +119,8 @@ volumes:
   dnserv-updater:
 ```
 
-On a Synology, see the [Synology guide](install-synology.md), whose
-compose file includes the helper.
+On a Synology set up as in the [Synology guide](install-synology.md)
+(macvlan), DNServ needs no helper.
 
 A helper added by hand is kept up to date by the updater (if you add one
 later) but never removed by it.

@@ -90,6 +90,8 @@ type Table struct {
 	snap    Snapshot
 	modTime time.Time
 	readErr string
+	helper  []Entry // the helper's rows in use (nil when stale)
+	own     []Entry // DNServ's own table (see SetOwn)
 }
 
 // NewTable reads the helper's file at path (see Watch).
@@ -154,6 +156,10 @@ type Status struct {
 	Entries int       `json:"entries"`
 	Version string    `json:"version,omitempty"`
 	Error   string    `json:"error,omitempty"`
+	// Own is how many addresses DNServ knows from its own neighbor
+	// table, when it has its own address on the network (macvlan, ipvlan
+	// or no container). Then the helper isn't needed.
+	Own int `json:"own"`
 }
 
 // Status describes the helper as last read.
@@ -163,7 +169,7 @@ func (t *Table) Status() Status {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	s := Status{Updated: t.snap.Updated, Version: t.snap.Version, Error: t.readErr}
+	s := Status{Updated: t.snap.Updated, Version: t.snap.Version, Error: t.readErr, Own: len(t.own)}
 	if !t.snap.Updated.IsZero() && t.now().Sub(t.snap.Updated) < Stale {
 		s.Running, s.Entries = true, len(t.snap.Entries)
 	}
@@ -181,7 +187,8 @@ func (t *Table) Refresh() {
 			t.readErr = err.Error()
 		}
 		t.snap, t.modTime = Snapshot{}, time.Time{}
-		t.store(nil)
+		t.helper = nil
+		t.store()
 		return
 	}
 	if !fi.ModTime().Equal(t.modTime) {
@@ -198,17 +205,31 @@ func (t *Table) Refresh() {
 		t.snap, t.modTime = s, fi.ModTime()
 	}
 	if t.snap.Updated.IsZero() || t.now().Sub(t.snap.Updated) >= Stale {
-		t.store(nil)
-		return
+		t.helper = nil
+	} else {
+		t.helper = t.snap.Entries
 	}
-	t.store(t.snap.Entries)
+	t.store()
 }
 
-func (t *Table) store(entries []Entry) {
-	m := make(map[netip.Addr]string, len(entries))
-	for _, e := range entries {
-		if mac := NormalizeMAC(e.MAC); mac != "" && e.IP.IsValid() {
-			m[e.IP.Unmap()] = mac
+// SetOwn replaces the rows from DNServ's own neighbor table. They win
+// over the helper's: DNServ saw those devices itself.
+func (t *Table) SetOwn(entries []Entry) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.own = entries
+	t.store()
+}
+
+// store rebuilds the lookup map from the helper's and DNServ's own rows.
+// The caller holds t.mu.
+func (t *Table) store() {
+	m := make(map[netip.Addr]string, len(t.helper)+len(t.own))
+	for _, rows := range [][]Entry{t.helper, t.own} {
+		for _, e := range rows {
+			if mac := NormalizeMAC(e.MAC); mac != "" && e.IP.IsValid() {
+				m[e.IP.Unmap()] = mac
+			}
 		}
 	}
 	t.byIP.Store(&m)
@@ -219,20 +240,30 @@ func (t *Table) Set(entries []Entry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.snap = Snapshot{Updated: t.now(), Entries: entries}
-	t.store(entries)
+	t.helper = entries
+	t.store()
 }
 
-// Watch refreshes the table every few seconds until stop is closed.
-func (t *Table) Watch(stop <-chan struct{}) {
+// Watch refreshes the table every few seconds until stop is closed:
+// the helper's file, and DNServ's own table through readOwn (nil: don't).
+func (t *Table) Watch(stop <-chan struct{}, readOwn func() ([]Entry, error)) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
-	t.Refresh()
+	refresh := func() {
+		t.Refresh()
+		if readOwn != nil {
+			if own, err := readOwn(); err == nil {
+				t.SetOwn(own)
+			}
+		}
+	}
+	refresh()
 	for {
 		select {
 		case <-stop:
 			return
 		case <-tick.C:
-			t.Refresh()
+			refresh()
 		}
 	}
 }
