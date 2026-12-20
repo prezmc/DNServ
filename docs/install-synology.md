@@ -103,6 +103,9 @@ In **Container Manager > Project > Create**:
 services:
   dnserv:
     image: prezmcmahon/dnserv:stable
+    # Check Docker Hub for a newer image on every Build (Compose otherwise
+    # reuses the copy already on the NAS).
+    pull_policy: always
     container_name: dnserv
     restart: unless-stopped
     # DNServ's own downloads (blocklists, threat feeds, update checks).
@@ -184,21 +187,35 @@ sudo docker network rm dnserv_lan     # <project name>_lan
 In Container Manager:
 
 1. **Project**, right-click `dnserv` > **Stop**, and wait for it to stop.
-2. Right-click it again > **Build**. This pulls the newest image and
-   starts the project with it. Your settings and history stay in the data
-   folder.
+2. Right-click it again > **Build**. With `pull_policy: always` in the
+   compose file (as above), this pulls the newest image and starts the
+   project with it. Without that line, Build reuses the image already on
+   the NAS and nothing changes: add the line (Project > `dnserv` >
+   **YAML Configurations**, or edit the file) and Build again. Your
+   settings and history stay in the data folder.
+
+To check what's running, over SSH:
+
+```bash
+sudo docker inspect dnserv --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+```
+
+It prints the commit the image was built from; compare it with the latest
+on [GitHub](https://github.com/prezmc/DNServ/commits/main).
 
 Container Manager also lists new images under **Overview** (**Update
 available** > **Update**), but it only checks every so often, so a new
 version can take hours to show there.
 
-Or over SSH, in the project folder:
+Or over SSH, in the project folder, download the new image and then use
+**Stop** and **Build** in Container Manager as above:
 
 ```bash
-cd /volume1/docker/dnserv
-sudo docker compose pull
-sudo docker compose up -d
+sudo docker pull prezmcmahon/dnserv:stable
 ```
+
+Avoid `docker compose up -d` over SSH: containers started outside
+Container Manager may no longer be controllable from it.
 
 The dashboard's **Updates** page can't install updates here: that needs
 the updater container from the
@@ -227,6 +244,9 @@ them to free host ports, and port 53 must be free on the NAS:
 services:
   dnserv:
     image: prezmcmahon/dnserv:stable
+    # Check Docker Hub for a newer image on every Build (Compose otherwise
+    # reuses the copy already on the NAS).
+    pull_policy: always
     container_name: dnserv
     restart: unless-stopped
     ports:
