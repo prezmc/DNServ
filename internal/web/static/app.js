@@ -5413,10 +5413,40 @@ function adguardForm(result) {
 }
 
 function piholeForm(result) {
+  const box = h('div');
+  let how = store.get('pihole-how') || 'file';
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'How to read Pi-hole' });
+  const draw = () => {
+    seg.replaceChildren(...[['file', 'Upload a Teleporter file'], ['api', 'Connect to Pi-hole']].map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(k === how), onclick: () => { how = k; store.set('pihole-how', k); fill(result); draw(); } }, label)));
+    fill(box, how === 'file' ? teleporterForm(result) : piholeAPIForm(result));
+  };
+  draw();
+  return h('div', {}, h('p', { class: 'muted' }, 'DNServ reads your adlists, allowed and blocked domains, groups, clients, local DNS records and upstream servers, shows you what it found, and adds what you choose. Nothing changes in Pi-hole.'),
+    seg, box);
+}
+
+function teleporterForm(result) {
   return form({}, [
-    h('p', { class: 'muted' }, 'DNServ reads your adlists, allowed and blocked domains, groups, clients, local DNS records and upstream servers from Pi-hole 6, shows you what it found, and adds what you choose. It only reads: nothing changes in Pi-hole, and the password is used once and not saved.'),
+    h('p', { class: 'muted small mt-s' }, 'In Pi-hole, open Settings → Teleporter and press Export (Pi-hole 6), or Backup (Pi-hole 5). Then choose the file it downloads. Works even if Pi-hole is already switched off. The file is read once and not kept.'),
+    h('label', { for: 'phfile' }, 'Teleporter file'),
+    h('input', { id: 'phfile', name: 'file', type: 'file', accept: '.zip,.gz,.tgz,application/zip,application/gzip', required: true }),
+    h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Read file')),
+  ], async (f) => {
+    fill(result, h('div', { class: 'card' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small tc' }, 'Reading the Teleporter file…')));
+    const fd = new FormData();
+    fd.append('file', f.elements.file.files[0]);
+    let res;
+    try { res = await apiForm('/import/pihole/teleporter', fd); } catch (e) { fill(result); throw e; }
+    importPreview(result, res.id, res.plan, 'pihole');
+  });
+}
+
+function piholeAPIForm(result) {
+  return form({}, [
+    h('p', { class: 'muted small mt-s' }, 'For Pi-hole 6 while it’s running. DNServ only reads, then signs out, and the password is used once and not saved.'),
     h('label', { for: 'phurl' }, 'Pi-hole address'),
-    h('input', { id: 'phurl', name: 'url', type: 'text', placeholder: 'http://192.168.1.2', autofocus: true, autocomplete: 'off', spellcheck: 'false', required: true }),
+    h('input', { id: 'phurl', name: 'url', type: 'text', placeholder: 'http://192.168.1.2', autocomplete: 'off', spellcheck: 'false', required: true }),
     h('p', { class: 'muted small' }, 'The address you open Pi-hole’s dashboard at (with or without /admin).'),
     h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('label', { for: 'phpass' }, 'Password'), h('input', { id: 'phpass', name: 'password', type: 'password', autocomplete: 'off' })),

@@ -591,6 +591,26 @@ step('a group uses its own blocklists and targeted custom rules', async () => {
   }
 });
 
+// teleporterV5 builds a Pi-hole 5 Teleporter file (tar.gz) in memory.
+function teleporterV5(files) {
+  const zlib = require('node:zlib');
+  const blocks = [];
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text);
+    const h = Buffer.alloc(512);
+    h.write(name, 0);
+    h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+    h.write(data.length.toString(8).padStart(11, '0') + '\0', 124);
+    h.write('00000000000\0', 136);
+    h.write('        ', 148); h.write('0', 156); h.write('ustar\0', 257); h.write('00', 263);
+    let sum = 0; for (const b of h) sum += b;
+    h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    blocks.push(h, data, Buffer.alloc((512 - data.length % 512) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(blocks));
+}
+
 step('import from Pi-hole: read only, preview, import, then undo in one step', async () => {
   // A fake Pi-hole 6 that records every request.
   const http = require('node:http');
@@ -626,7 +646,8 @@ step('import from Pi-hole: read only, preview, import, then undo in one step', a
   try {
     const before = await api('GET', '/settings');
     await go('import');
-    await page.getByRole('button', { name: 'Pi-hole' }).click();
+    await page.getByRole('button', { name: 'Pi-hole', exact: true }).click();
+    await page.getByRole('button', { name: 'Connect to Pi-hole' }).click();
     await page.locator('#phurl').fill('http://127.0.0.1:' + ph.address().port + '/admin');
     await page.locator('#phpass').fill('pihole-pw');
     await page.getByRole('button', { name: 'Read settings' }).click();
@@ -651,6 +672,20 @@ step('import from Pi-hole: read only, preview, import, then undo in one step', a
     const devs = await api('GET', '/devices');
     assert.ok(!devs.some(d => d.name === 'Teen laptop'), 'undo removed the imported device');
     await until('the rule to stop blocking', async () => (await lookup(node.dnsPort, 'pihole-blocked.test')).a[0] !== '0.0.0.0');
+
+    // A Teleporter file: junk is refused, a real one shows the preview.
+    await go('import');
+    await page.getByRole('button', { name: 'Upload a Teleporter file' }).click();
+    await page.locator('#phfile').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a backup') });
+    await page.getByRole('button', { name: 'Read file' }).click();
+    await page.locator('.msg.err', { hasText: 'Teleporter' }).waitFor();
+    problems.length = 0; // the refused upload is expected
+    const tgz = teleporterV5({ 'blacklist.exact.json': '[{"id":1,"type":1,"domain":"teleported.test","enabled":1}]', 'domainlist_by_group.json': '[{"domainlist_id":1,"group_id":0}]', 'group.json': '[{"id":0,"enabled":1,"name":"Default"}]' });
+    await page.locator('#phfile').setInputFiles({ name: 'pi-hole-teleporter.tar.gz', mimeType: 'application/gzip', buffer: tgz });
+    await page.getByRole('button', { name: 'Read file' }).click();
+    await page.getByText('Found Pi-hole 5').waitFor();
+    await page.getByText('teleported.test').first().waitFor();
+    await page.getByRole('button', { name: 'Cancel' }).click();
   } finally {
     ph.close();
   }

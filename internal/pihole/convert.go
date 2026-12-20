@@ -71,24 +71,25 @@ type Client struct {
 }
 
 // Config is the part of GET /api/config DNServ can use.
+// The same names are used in pihole.toml, in a Teleporter file.
 type Config struct {
 	DNS struct {
-		Upstreams    []string `json:"upstreams"`
-		Hosts        []string `json:"hosts"`
-		CNAMERecords []string `json:"cnameRecords"`
-		RevServers   []string `json:"revServers"`
+		Upstreams    []string `json:"upstreams" toml:"upstreams"`
+		Hosts        []string `json:"hosts" toml:"hosts"`
+		CNAMERecords []string `json:"cnameRecords" toml:"cnameRecords"`
+		RevServers   []string `json:"revServers" toml:"revServers"`
 		Blocking     struct {
-			Active *bool  `json:"active"`
-			Mode   string `json:"mode"`
-		} `json:"blocking"`
-	} `json:"dns"`
+			Active *bool  `json:"active" toml:"active"`
+			Mode   string `json:"mode" toml:"mode"`
+		} `json:"blocking" toml:"blocking"`
+	} `json:"dns" toml:"dns"`
 	DHCP struct {
-		Active bool     `json:"active"`
-		Hosts  []string `json:"hosts"`
-	} `json:"dhcp"`
+		Active bool     `json:"active" toml:"active"`
+		Hosts  []string `json:"hosts" toml:"hosts"`
+	} `json:"dhcp" toml:"dhcp"`
 	Misc struct {
-		DnsmasqLines []string `json:"dnsmasq_lines"`
-	} `json:"misc"`
+		DnsmasqLines []string `json:"dnsmasq_lines" toml:"dnsmasq_lines"`
+	} `json:"misc" toml:"misc"`
 }
 
 func str(p *string) string {

@@ -1,9 +1,13 @@
 package api
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/prezmc/dnserv/internal/adguard"
@@ -135,4 +139,59 @@ func TestPiholeImportAdminOnly(t *testing.T) {
 	p.want(200, "POST", "/api/v1/auth/totp/confirm", map[string]string{"code": e.code(begin.Secret)}, nil)
 	p.want(403, "POST", "/api/v1/import/pihole/preview", map[string]any{"url": "x"}, nil)
 	p.want(403, "POST", "/api/v1/import/pihole/apply", map[string]any{"id": "x"}, nil)
+}
+
+func TestTeleporterImport(t *testing.T) {
+	// A Pi-hole 5 Teleporter file (tar.gz of JSON tables).
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, s := range map[string]string{
+		"group.json":               `[{"id":0,"enabled":1,"name":"Default"}]`,
+		"adlist.json":              `[{"id":1,"address":"https://example.com/ads.txt","enabled":1}]`,
+		"adlist_by_group.json":     `[{"adlist_id":1,"group_id":0}]`,
+		"blacklist.exact.json":     `[{"id":1,"type":1,"domain":"ads.example.com","enabled":1}]`,
+		"domainlist_by_group.json": `[{"domainlist_id":1,"group_id":0}]`,
+		"client.json":              `[{"id":1,"ip":"192.168.1.30","comment":"NAS"}]`,
+		"client_by_group.json":     `[{"client_id":1,"group_id":0}]`,
+	} {
+		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(s)), Typeflag: tar.TypeReg})
+		tw.Write([]byte(s))
+	}
+	tw.Close()
+	gz.Close()
+
+	e := newEnv(t)
+	admin, _ := e.setupAdmin()
+	before := configJSON(t, e.api.Store.State())
+	if code, body := admin.upload("/api/v1/import/pihole/teleporter", []byte("not a backup"), nil); code != 400 || !strings.Contains(body, "Teleporter") {
+		t.Fatalf("junk file: %d %s", code, body)
+	}
+	if configJSON(t, e.api.Store.State()) != before {
+		t.Fatal("a refused file changed something")
+	}
+	code, body := admin.upload("/api/v1/import/pihole/teleporter", buf.Bytes(), nil)
+	if code != 200 {
+		t.Fatalf("upload: %d %s", code, body)
+	}
+	var prev struct {
+		ID   string
+		Plan adguard.Plan
+	}
+	json.Unmarshal([]byte(body), &prev)
+	if prev.Plan.Product != "Pi-hole" || prev.Plan.Version != "5" {
+		t.Fatalf("plan %+v", prev.Plan)
+	}
+	if configJSON(t, e.api.Store.State()) != before {
+		t.Fatal("reading the file changed something")
+	}
+	var res importResult
+	admin.want(200, "POST", "/api/v1/import/pihole/apply", map[string]any{"id": prev.ID, "sections": []string{"lists", "rules", "devices"}}, &res)
+	if res.Lists != 1 || res.Rules != 1 || res.Devices != 1 || res.Undo == 0 {
+		t.Fatalf("result %+v", res)
+	}
+	admin.want(204, "POST", fmt.Sprintf("/api/v1/config/versions/%d/restore", res.Undo), map[string]any{}, nil)
+	if configJSON(t, e.api.Store.State()) != before {
+		t.Error("undo didn't restore the settings")
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -39,7 +40,37 @@ func (a *API) importRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/import/adguard/preview", a.authed(store.PermUsers, a.adguardPreview))
 	m.HandleFunc("POST /api/v1/import/adguard/apply", a.authed(store.PermUsers, a.importApply))
 	m.HandleFunc("POST /api/v1/import/pihole/preview", a.authed(store.PermUsers, a.piholePreview))
+	m.HandleFunc("POST /api/v1/import/pihole/teleporter", a.authed(store.PermUsers, a.teleporterPreview))
 	m.HandleFunc("POST /api/v1/import/pihole/apply", a.authed(store.PermUsers, a.importApply))
+}
+
+// teleporterPreview reads an uploaded Pi-hole Teleporter file. The file
+// is read in memory, never run, and not kept: only what's needed for the
+// import is held until it's applied or expires.
+func (a *API) teleporterPreview(w http.ResponseWriter, r *http.Request, p *Principal) {
+	r.Body = http.MaxBytesReader(w, r.Body, pihole.MaxTeleporter+1<<20)
+	if err := r.ParseMultipartForm(4 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("upload a Teleporter file (up to %d MB)", pihole.MaxTeleporter>>20))
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "choose a Teleporter file")
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, pihole.MaxTeleporter+1))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "couldn't read the uploaded file")
+		return
+	}
+	snap, err := pihole.ReadTeleporter(data, hdr.Filename)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	a.keepImport(w, p, snap)
 }
 
 // fetchAdGuard and fetchPihole can be replaced in tests.

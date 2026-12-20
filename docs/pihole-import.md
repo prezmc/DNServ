@@ -1,21 +1,26 @@
 # Moving from Pi-hole
 
-Admins can bring a Pi-hole 6 setup across from **Backups & restore →
+Admins can bring a Pi-hole setup across from **Backups & restore →
 Import settings → Pi-hole** (also offered at the end of the setup wizard).
-Enter Pi-hole's dashboard address and its password, or an app password
-(Pi-hole: Settings → Web interface / API), which needs no two-factor code.
-If two-factor sign-in is on and you use the normal password, enter the
-current code too.
+There are two ways, and both end in the same preview and import:
 
-DNServ signs in to Pi-hole's own API, reads, and signs out again. It never
-changes anything in Pi-hole: the only requests it sends are reads plus the
-sign-in and sign-out, and a test checks that. The password is used once and
-not saved. You then see, section by section, what would be added, what
-DNServ already has, and what can't move and why, and tick what to import.
+- **Upload a Teleporter file** (Pi-hole 5 and 6). In Pi-hole, open
+  Settings → Teleporter and press Export (Backup on Pi-hole 5), then choose
+  the file it downloads. This works even if Pi-hole is already switched
+  off. The file is read in memory and not kept. Only the lists, domains,
+  groups, clients and DNS/DHCP settings are read; password hashes and
+  everything else in it are ignored.
+- **Connect to Pi-hole** (Pi-hole 6, while it's running). Enter its
+  dashboard address and its password, or an app password (Pi-hole:
+  Settings → Web interface / API), which needs no two-factor code. DNServ
+  signs in to Pi-hole's API, reads, and signs out again. It never changes
+  anything in Pi-hole: the only requests it sends are reads plus the
+  sign-in and sign-out, and a test checks that. The password is used once
+  and not saved.
+
+You then see, section by section, what would be added, what DNServ
+already has, and what can't move and why, and tick what to import.
 Running it again adds only what's missing.
-
-Pi-hole 5 has no API for its lists. Update to Pi-hole 6 first (it keeps
-your settings), then import.
 
 | Pi-hole | Becomes in DNServ |
 |---|---|
@@ -40,6 +45,12 @@ router before switching Pi-hole off.
 
 ## Safety
 
+- An uploaded Teleporter file is untrusted: at most 32 MB, each file in
+  it at most 64 MB unpacked, only named entries are read (no paths are
+  written to disk), Pi-hole 6's settings database is opened read-only from
+  a private temporary copy with SQLite's defenses on, and a damaged file
+  is refused with a message. Tests feed it junk, damaged and oversized
+  files.
 - Nothing is saved until you press **Import selected**, and then every
   change is checked first: if any part would be refused, nothing is saved.
 - One import at a time, and at most 48 changes per run, so the version
