@@ -1,7 +1,7 @@
 # Moving from AdGuard Home
 
-Admins can bring an existing AdGuard Home's setup across from **Settings →
-Import from AdGuard Home** (also offered at the end of the setup wizard).
+Admins can bring an existing AdGuard Home's setup across from **Backups & restore →
+Import settings** (also offered at the end of the setup wizard).
 Enter AdGuard Home's dashboard address, username and password: DNServ reads
 its settings through AdGuard Home's own API, changes nothing there, and uses
 the password once without saving it. You then see, section by section, what

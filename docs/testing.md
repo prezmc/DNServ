@@ -84,6 +84,7 @@ lab.
 | Backups: encryption, schedule, restore | `backup.*`, `api.TestHistoryAndBackups`, `store.TestBackupRestoreKeepsCluster` | backups | |
 | Settings history and going back | `store.TestConfigHistoryAndRestore`, `api.TestDiffConfigWholeItems` | | |
 | AdGuard Home import | `adguard.*`, `api.TestAdGuardImport` | every page opens | |
+| Pi-hole import | `pihole.*` (fake Pi-hole: reads only, signs out; Teleporter v5/v6 and bad files), `api.TestPiholeImport*`, `api.TestTeleporterImport` (undo, all-or-nothing), `store.TestCheckLeavesStateAlone` | every page opens | |
 | Dashboard HTTPS (self-signed, files, upload, Nginx Proxy Manager) | `certs.*`, `api.TestHTTPSSettings` | | |
 | **Pages** | | | |
 | Every page opens without errors | | every page opens | |

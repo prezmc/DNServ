@@ -91,6 +91,7 @@ Then add the second server as your router's second DNS server. For a trusted cer
 | [Dashboard HTTPS](docs/https.md) | Let's Encrypt (built in), Nginx Proxy Manager, your own certificate or self-signed |
 | [Backups and history](docs/backups.md) | Encrypted backups to a NAS, SMB share or S3, schedules, restore |
 | [Moving from AdGuard Home](docs/adguard-import.md) | What the importer brings across |
+| [Moving from Pi-hole](docs/pihole-import.md) | Importing a Pi-hole 6 setup |
 | [Tunnel mode](docs/tunnel-mode.md) | Recursive DNS through a WireGuard VPN |
 | [Automating DNServ](docs/automation.md) | Scripts, Home Assistant and CI: make a token, then copy-paste recipes |
 | [Admin API](docs/api.md) | Endpoints, tokens, permissions, account recovery |

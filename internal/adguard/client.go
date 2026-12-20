@@ -19,10 +19,13 @@ import (
 	"time"
 )
 
-// Snapshot is what DNServ read from AdGuard Home.
+// Snapshot is what DNServ read from AdGuard Home, or from another DNS
+// filter (Pi-hole) put in the same shape.
 type Snapshot struct {
 	Source  string `json:"source"` // base URL
 	Version string `json:"version"`
+	// Product names the source in messages; empty means AdGuard Home.
+	Product string `json:"product,omitempty"`
 
 	FilteringEnabled bool     `json:"filtering_enabled"`
 	Filters          []Filter `json:"filters"`
@@ -55,6 +58,42 @@ type Snapshot struct {
 	// Missing lists parts AdGuard Home didn't answer (older versions lack
 	// some endpoints).
 	Missing []string `json:"missing,omitempty"`
+
+	// Groups are filtering groups the source keeps itself (Pi-hole's
+	// groups); a client joins one with Client.Group.
+	Groups []Group `json:"groups,omitempty"`
+	// Notes are things the reader already found can't move, shown under
+	// "Can't be moved" in the section with the same key.
+	Notes []Note `json:"notes,omitempty"`
+}
+
+// Name is the source's product name, for messages.
+func (s *Snapshot) Name() string {
+	if s.Product == "" {
+		return "AdGuard Home"
+	}
+	return s.Product
+}
+
+// Group is a filtering group defined by the source.
+type Group struct {
+	Name string `json:"name"`
+	// Lists are the URLs of the lists the group uses. Nil means the
+	// household's lists.
+	Lists []string `json:"lists,omitempty"`
+	// NoHousehold leaves out the household's custom rules.
+	NoHousehold bool `json:"no_household,omitempty"`
+	// Rules are the group's own rules, in DNServ's rule syntax.
+	Rules []string `json:"rules,omitempty"`
+	// Why says how the group differs from the household, for the preview.
+	Why string `json:"why,omitempty"`
+}
+
+// Note is an item that can't be moved, and why.
+type Note struct {
+	Section string `json:"section"`
+	Text    string `json:"text"`
+	Detail  string `json:"detail"`
 }
 
 // Filter is one blocklist or allowlist.
@@ -62,6 +101,9 @@ type Filter struct {
 	Name    string `json:"name"`
 	URL     string `json:"url"`
 	Enabled bool   `json:"enabled"`
+	// GroupsOnly marks a list the source uses only for some groups: it's
+	// imported turned off, for those groups to choose.
+	GroupsOnly bool `json:"groups_only,omitempty"`
 }
 
 // Rewrite is a DNS rewrite.
@@ -101,6 +143,8 @@ type Client struct {
 	BlockedServices   []string        `json:"blocked_services"`
 	Schedule          json.RawMessage `json:"blocked_services_schedule,omitempty"`
 	Upstreams         []string        `json:"upstreams"`
+	// Group is the name of the Snapshot group the client is in (Pi-hole).
+	Group string `json:"group,omitempty"`
 }
 
 // Service is a blockable service such as YouTube.

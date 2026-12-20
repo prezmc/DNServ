@@ -921,7 +921,7 @@ function setupDone() {
     routerHelp(),
     seen,
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => { location.hash = '#/'; boot(); } }, 'Open the dashboard'),
-      isAdmin() ? h('button', { onclick: () => { location.hash = '#/import'; boot(); } }, 'Import from AdGuard Home') : null),
+      isAdmin() ? h('button', { onclick: () => { location.hash = '#/import'; boot(); } }, 'Import from AdGuard Home or Pi-hole') : null),
   ));
   // Show devices as they arrive, so it's clear the router change worked.
   const poll = async () => {
@@ -974,7 +974,7 @@ const ROUTES = [
   { path: 'audit', title: 'Audit log', page: audit, show: () => can('audit.view'), group: 'System' },
   { path: 'general', title: 'General', page: settingsPage('general'), show: () => can('network.manage') || isAdmin() || can('cluster.manage'), group: 'System' },
   { path: 'settings', title: 'Settings', page: settingsPage(''), show: () => ['upstream.manage', 'network.manage', 'lists.manage', 'rules.edit'].some(can) || isAdmin(), hidden: true },
-  { path: 'import', title: 'Import from AdGuard Home', page: importPage, show: isAdmin, hidden: true },
+  { path: 'import', title: 'Import from AdGuard Home or Pi-hole', page: importPage, show: isAdmin, hidden: true },
   { path: 'account', title: 'Your account', page: account, show: () => true, hidden: true },
 ];
 
@@ -5369,11 +5369,29 @@ function httpsCard(hs) {
   return box;
 }
 
-// ---------- import from AdGuard Home ----------
+// ---------- import from AdGuard Home or Pi-hole ----------
 
 async function importPage(main) {
   const result = h('div');
-  const connect = form({}, [
+  const formBox = h('div');
+  const sources = {
+    adguard: { label: 'AdGuard Home', form: adguardForm },
+    pihole: { label: 'Pi-hole', form: piholeForm },
+  };
+  let cur = store.get('import-source') || 'adguard';
+  if (!sources[cur]) cur = 'adguard';
+  const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Import from' });
+  const draw = () => {
+    tabs.replaceChildren(...Object.entries(sources).map(([k, v]) => h('button', { type: 'button', class: k === cur ? 'on' : '', 'aria-pressed': String(k === cur),
+      onclick: () => { cur = k; store.set('import-source', k); fill(result); draw(); } }, v.label)));
+    fill(formBox, sources[cur].form(result));
+  };
+  draw();
+  page(main, 'Import settings', h('div', { class: 'import' }, h('div', { class: 'card' }, h('label', {}, 'Import from'), tabs, formBox), result));
+}
+
+function adguardForm(result) {
+  return form({}, [
     h('p', { class: 'muted' }, 'DNServ reads your blocklists, custom rules, DNS rewrites, devices and upstream servers from AdGuard Home, shows you what it found, and adds what you choose. Nothing changes in AdGuard Home, and the password is used once and not saved.'),
     h('label', { for: 'agurl' }, 'AdGuard Home address'),
     h('input', { id: 'agurl', name: 'url', type: 'text', placeholder: 'http://192.168.1.2:3000', autofocus: true, autocomplete: 'off', spellcheck: 'false', required: true }),
@@ -5390,12 +5408,66 @@ async function importPage(main) {
       res = await api('POST', '/import/adguard/preview', { url: val(f, 'url'), username: val(f, 'username'), password: val(f, 'password'), insecure: f.elements.insecure.checked });
     } catch (e) { fill(result); throw e; }
     f.elements.password.value = '';
-    importPreview(result, res.id, res.plan);
+    importPreview(result, res.id, res.plan, 'adguard');
   });
-  page(main, 'Import from AdGuard Home', h('div', { class: 'import' }, h('div', { class: 'card' }, connect), result));
 }
 
-function importPreview(box, id, plan) {
+function piholeForm(result) {
+  const box = h('div');
+  let how = store.get('pihole-how') || 'file';
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'How to read Pi-hole' });
+  const draw = () => {
+    seg.replaceChildren(...[['file', 'Upload a Teleporter file'], ['api', 'Connect to Pi-hole']].map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(k === how), onclick: () => { how = k; store.set('pihole-how', k); fill(result); draw(); } }, label)));
+    fill(box, how === 'file' ? teleporterForm(result) : piholeAPIForm(result));
+  };
+  draw();
+  return h('div', {}, h('p', { class: 'muted' }, 'DNServ reads your adlists, allowed and blocked domains, groups, clients, local DNS records and upstream servers, shows you what it found, and adds what you choose. Nothing changes in Pi-hole.'),
+    seg, box);
+}
+
+function teleporterForm(result) {
+  return form({}, [
+    h('p', { class: 'muted small mt-s' }, 'In Pi-hole, open Settings → Teleporter and press Export (Pi-hole 6), or Backup (Pi-hole 5). Then choose the file it downloads. Works even if Pi-hole is already switched off. The file is read once and not kept.'),
+    h('label', { for: 'phfile' }, 'Teleporter file'),
+    h('input', { id: 'phfile', name: 'file', type: 'file', accept: '.zip,.gz,.tgz,application/zip,application/gzip', required: true }),
+    h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Read file')),
+  ], async (f) => {
+    fill(result, h('div', { class: 'card' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small tc' }, 'Reading the Teleporter file…')));
+    const fd = new FormData();
+    fd.append('file', f.elements.file.files[0]);
+    let res;
+    try { res = await apiForm('/import/pihole/teleporter', fd); } catch (e) { fill(result); throw e; }
+    importPreview(result, res.id, res.plan, 'pihole');
+  });
+}
+
+function piholeAPIForm(result) {
+  return form({}, [
+    h('p', { class: 'muted small mt-s' }, 'For Pi-hole 6 while it’s running. DNServ only reads, then signs out, and the password is used once and not saved.'),
+    h('label', { for: 'phurl' }, 'Pi-hole address'),
+    h('input', { id: 'phurl', name: 'url', type: 'text', placeholder: 'http://192.168.1.2', autocomplete: 'off', spellcheck: 'false', required: true }),
+    h('p', { class: 'muted small' }, 'The address you open Pi-hole’s dashboard at (with or without /admin).'),
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('label', { for: 'phpass' }, 'Password'), h('input', { id: 'phpass', name: 'password', type: 'password', autocomplete: 'off' })),
+      h('div', { class: 'grow' }, h('label', { for: 'phtotp' }, 'Two-factor code (if turned on)'), h('input', { id: 'phtotp', name: 'totp', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7 }))),
+    h('p', { class: 'muted small' }, 'Pi-hole’s web password, or an app password (Pi-hole: Settings → Web interface / API), which needs no code.'),
+    h('label', { class: 'inline' }, h('input', { type: 'checkbox', name: 'insecure' }), h('span', {}, 'Accept a self-signed certificate (Pi-hole makes one for https:// addresses)')),
+    h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Read settings')),
+  ], async (f) => {
+    fill(result, h('div', { class: 'card' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small tc' }, 'Reading Pi-hole…')));
+    let res;
+    try {
+      res = await api('POST', '/import/pihole/preview', { url: val(f, 'url'), password: val(f, 'password'), totp: val(f, 'totp'), insecure: f.elements.insecure.checked });
+    } catch (e) { fill(result); throw e; }
+    f.elements.password.value = '';
+    f.elements.totp.value = '';
+    importPreview(result, res.id, res.plan, 'pihole');
+  });
+}
+
+function importPreview(box, id, plan, source) {
+  const product = plan.product || 'AdGuard Home';
   const pick = [];
   const exclude = new Set();
   const list = (items, title, open, withBoxes) => {
@@ -5435,20 +5507,30 @@ function importPreview(box, id, plan) {
     if (!sections.length) { fill(done, msg('err', 'Tick at least one section to import.')); return; }
     go.disabled = true;
     try {
-      const r = await api('POST', '/import/adguard/apply', { id, sections, exclude: [...exclude] });
+      const r = await api('POST', '/import/' + source + '/apply', { id, sections, exclude: [...exclude] });
+      const undone = h('div');
+      const undo = r.undo ? h('button', { type: 'button', onclick: async () => {
+        undo.disabled = true;
+        try {
+          await api('POST', '/config/versions/' + r.undo + '/restore', {});
+          fill(undone, msg('ok', 'Undone: settings, devices and groups are back to how they were before the import.'));
+          undo.remove();
+        } catch (e) { fill(undone, msg('err', e.message)); undo.disabled = false; }
+      } }, 'Undo this import') : null;
       fill(box, h('div', { class: 'card highlight' },
-        h('h2', {}, 'Imported from AdGuard Home'),
+        h('h2', {}, 'Imported from ' + product),
         h('p', {}, r.summary ? 'Added ' + r.summary + '.' : 'Everything was already in DNServ.'),
         r.lists ? h('p', { class: 'muted small' }, 'New lists download in the background and start blocking within a minute.') : null,
         h('p', {}, 'Next: check ', h('a', { href: '#/blocklists' }, 'Blocklists'), ', ', h('a', { href: '#/names' }, 'Local names'), ' and ', h('a', { href: '#/devices' }, 'Devices'),
-          ', then point your router’s DNS at DNServ. Keep AdGuard Home running until devices have moved across.')));
+          ', then point your router’s DNS at DNServ. Keep ' + product + ' running until devices have moved across.'),
+        undo ? h('div', { class: 'actions' }, undo) : null, undone));
     } catch (e) {
       fill(done, msg('err', e.message));
       go.disabled = false;
     }
   } }, 'Import selected');
   fill(box,
-    h('p', { class: 'muted' }, 'Found AdGuard Home ', plan.version || '', ' at ', h('code', {}, plan.source), '. Tick what to bring across; open a section to leave single items out.'),
+    h('p', { class: 'muted' }, 'Found ' + product + ' ', plan.version || '', ' at ', h('code', {}, plan.source), '. Tick what to bring across; open a section to leave single items out.'),
     cards,
     pick.length ? h('div', { class: 'card' }, h('div', { class: 'actions m0' }, go, h('button', { type: 'button', onclick: () => fill(box) }, 'Cancel')), done)
       : h('div', { class: 'card' }, h('p', {}, 'Everything DNServ can import is already here.')));
@@ -6461,9 +6543,9 @@ async function backupsPage(main) {
   // Moving in from AdGuard Home lives with restoring, as another way to
   // bring settings in.
   const importCard = isAdmin() ? h('div', { class: 'card' }, h('div', { class: 'row spread' },
-    h('div', {}, h('h2', { class: 'm0' }, 'Moving from AdGuard Home?'),
-      h('p', { class: 'muted small m0' }, 'Bring across its blocklists, rules, DNS rewrites, devices and upstream servers.')),
-    h('a', { href: '#/import' }, 'Import from AdGuard Home'))) : null;
+    h('div', {}, h('h2', { class: 'm0' }, 'Moving from AdGuard Home or Pi-hole?'),
+      h('p', { class: 'muted small m0' }, 'Bring across its blocklists, rules, local names, devices, groups and upstream servers.')),
+    h('a', { href: '#/import' }, 'Import settings'))) : null;
   page(main, title, backupCard, history, restoreCard, importCard);
 }
 
