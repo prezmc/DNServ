@@ -134,3 +134,20 @@ func applyConfigRestore(st *State, c Command, dec func(any) error) (any, *AuditE
 	st.Settings, st.Devices, st.Groups = cp.Settings, cp.Devices, cp.Groups
 	return nil, audit(fmt.Sprintf("restored settings, devices and groups from version %d (%s)", v.ID, v.Time.UTC().Format("2006-01-02 15:04 MST")), nil, nil), nil
 }
+
+// Check applies cmds in order to a copy of st and reports the first one
+// that would be refused. Nothing is saved or replicated: it lets a caller
+// that sends several commands make sure all of them will be accepted
+// before it sends the first.
+func Check(st *State, cmds []Command) error {
+	next := st.clone()
+	for _, c := range cmds {
+		if c.Time.IsZero() {
+			c.Time = time.Now().UTC()
+		}
+		if _, _, err := apply(next, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}

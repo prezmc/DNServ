@@ -19,6 +19,7 @@ import (
 type Plan struct {
 	Source   string     `json:"source"`
 	Version  string     `json:"version"`
+	Product  string     `json:"product"`
 	Sections []*Section `json:"sections"`
 
 	patches map[string]store.Settings
@@ -64,12 +65,16 @@ type DevicePlan struct {
 }
 
 // GroupPlan is a group made for a device with its own AdGuard Home
-// settings.
+// settings, or for one of the source's own groups.
 type GroupPlan struct {
 	ItemID         string
 	Name           string
 	SkipBlocklists bool
 	Rules          []string
+	// ListMode, Lists and HouseholdRules are as in store.Group.
+	ListMode       string
+	Lists          []string
+	HouseholdRules string
 }
 
 // Section keys.
@@ -114,7 +119,7 @@ func (p *Plan) Section(key string) *Section {
 // state and effective configuration. Items whose ID is in exclude are left
 // out (and not listed), so Build can be re-run with the person's choices.
 func Build(s *Snapshot, st *store.State, eff config.Config, exclude map[string]bool) *Plan {
-	b := &builder{s: s, st: st, eff: eff, ex: exclude, p: &Plan{Source: s.Source, Version: s.Version, patches: map[string]store.Settings{}}}
+	b := &builder{s: s, st: st, eff: eff, ex: exclude, name: s.Name(), p: &Plan{Source: s.Source, Version: s.Version, Product: s.Name(), patches: map[string]store.Settings{}}}
 	b.lists(KeyLists, "Blocklists", s.Filters, eff.Filtering.Lists)
 	b.lists(KeyAllowlists, "Allowlists", s.Whitelist, eff.Filtering.Allowlists)
 	recordCands := b.rules()
@@ -125,6 +130,11 @@ func Build(s *Snapshot, st *store.State, eff config.Config, exclude map[string]b
 	b.access()
 	b.devicesAndGroups()
 	b.other()
+	for _, n := range s.Notes {
+		if sec := b.p.Section(n.Section); sec != nil {
+			sec.Skipped = append(sec.Skipped, Item{Text: n.Text, Detail: n.Detail})
+		}
+	}
 	var out []*Section
 	for _, sec := range b.p.Sections {
 		if len(sec.Items)+len(sec.Have)+len(sec.Skipped) > 0 || sec.Info && sec.Note != "" {
@@ -141,6 +151,8 @@ type builder struct {
 	eff config.Config
 	ex  map[string]bool
 	p   *Plan
+	// name is the source's product name, for messages.
+	name string
 
 	upstreamLocal []string // private resolvers found in domain-specific upstreams
 	services      []string // global blocked services, for per-device allow rules
@@ -169,15 +181,17 @@ func (b *builder) lists(key, title string, in []Filter, cur []config.ListConfig)
 			name = u
 		}
 		state := ""
-		if !f.Enabled {
-			state = "turned off in AdGuard Home; imported turned off"
+		if f.GroupsOnly {
+			state = "used only by some groups in " + b.name + "; imported turned off for everyone else"
+		} else if !f.Enabled {
+			state = "turned off in " + b.name + "; imported turned off"
 		}
 		it := Item{ID: key + ":" + u, Text: name, Detail: joinDetail(u, state)}
 		switch {
 		case u == "":
 			continue
 		case !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://"):
-			it.ID, it.Detail = "", u+": a file on the AdGuard Home server, which DNServ can't read. Copy its rules into Custom rules instead."
+			it.ID, it.Detail = "", u+": a file on the "+b.name+" server, which DNServ can't read. Copy its rules into Custom rules instead."
 			sec.Skipped = append(sec.Skipped, it)
 		case have[u]:
 			it.ID = ""
@@ -416,7 +430,7 @@ func (b *builder) records(fromRules []recordCand) {
 		r := config.Record{Name: rw.Domain, Value: strings.TrimSpace(rw.Answer)}
 		text := config.NormalizeName(rw.Domain) + " → " + r.Value
 		if rw.Enabled != nil && !*rw.Enabled {
-			sec.Skipped = append(sec.Skipped, Item{Text: text, Detail: "Turned off in AdGuard Home."})
+			sec.Skipped = append(sec.Skipped, Item{Text: text, Detail: "Turned off in " + b.name + "."})
 			continue
 		}
 		if v := strings.ToUpper(r.Value); v == "A" || v == "AAAA" {
@@ -435,7 +449,7 @@ func (b *builder) records(fromRules []recordCand) {
 			continue
 		}
 		r := norm[0]
-		r.Note = "From AdGuard Home"
+		r.Note = "From " + b.name
 		text = r.Name + " → " + r.Value
 		detail := ""
 		if c.from != "DNS rewrite" {
@@ -506,15 +520,19 @@ func mapUpstream(s string) (string, string) {
 		}
 	}
 	if host == "localhost" {
-		return "", loopbackWhy
+		return "", errLoopback
 	}
 	if a, err := netip.ParseAddr(host); err == nil && a.IsLoopback() {
-		return "", loopbackWhy
+		return "", errLoopback
 	}
 	return out, ""
 }
 
-const loopbackWhy = "This is a resolver on the AdGuard Home machine itself (often Unbound), which DNServ can't reach. DNServ has its own: choose Full recursion under Settings → Privacy."
+const errLoopback = "loopback"
+
+func (b *builder) loopbackWhy() string {
+	return "This is a resolver on the " + b.name + " machine itself (often Unbound), which DNServ can't reach. DNServ has its own: choose Full recursion under Settings → Privacy."
+}
 
 func (b *builder) upstream() {
 	sec := b.section(KeyUpstream, "Upstream DNS servers")
@@ -541,6 +559,9 @@ func (b *builder) upstream() {
 		}
 		for _, one := range strings.Fields(line) { // "a b" are parallel upstreams
 			out, why := mapUpstream(one)
+			if why == errLoopback {
+				why = b.loopbackWhy()
+			}
 			if why != "" {
 				sec.Skipped = append(sec.Skipped, Item{Text: one, Detail: why})
 				continue
@@ -555,7 +576,7 @@ func (b *builder) upstream() {
 		}
 	}
 	if b.s.DNS.UpstreamsFile != "" {
-		sec.Skipped = append(sec.Skipped, Item{Text: b.s.DNS.UpstreamsFile, Detail: "Upstreams from a file on the AdGuard Home server can't be read. Add them under Settings → Privacy."})
+		sec.Skipped = append(sec.Skipped, Item{Text: b.s.DNS.UpstreamsFile, Detail: "Upstreams from a file on the " + b.name + " server can't be read. Add them under Settings → Privacy."})
 	}
 	cur := b.eff.Upstream
 	same := cur.Mode == "forward" && slices.Equal(cur.Servers, servers)
@@ -590,7 +611,7 @@ func (b *builder) upstream() {
 	}
 	sec.Note = "Replaces DNServ's upstream (now " + now + ")."
 	if patch.UpstreamStrategy != nil {
-		sec.Note += " Every server is asked at once and the first answer is used, as AdGuard Home does now."
+		sec.Note += " Every server is asked at once and the first answer is used, as " + b.name + " does now."
 	}
 	unchanged := b.st.Settings.UpstreamMode == nil && b.st.Settings.UpstreamServers == nil
 	sec.Default = encrypted && unchanged
@@ -646,7 +667,7 @@ func (b *builder) localDNS() {
 	if b.skip(id) {
 		return
 	}
-	sec.Items = append(sec.Items, Item{ID: id, Text: cand, Detail: "AdGuard Home asked this address for local names and device names."})
+	sec.Items = append(sec.Items, Item{ID: id, Text: cand, Detail: b.name + " asked this address for local names and device names."})
 	sec.Note = "DNServ asks your router what each device is called and sends local names (like printer.lan) to it."
 	if cur != "" {
 		sec.Note += " Replaces " + cur + "."
@@ -666,8 +687,10 @@ func (b *builder) blocking() {
 	case "default", "null_ip":
 	case "refused", "nxdomain":
 		mode = m
+	case "nodata":
+		detail = b.name + " answered with no address (NODATA); DNServ answers 0.0.0.0 instead."
 	case "custom_ip":
-		detail = "AdGuard Home answered with your own address; DNServ answers 0.0.0.0 instead."
+		detail = b.name + " answered with your own address; DNServ answers 0.0.0.0 instead."
 	default:
 		return
 	}
@@ -749,6 +772,11 @@ func (b *builder) devicesAndGroups() {
 	devs.Note = "Names show on the Devices page, Analytics and the Query log."
 	groups := b.section(KeyGroups, "Devices with their own settings")
 	groups.Note = "Each becomes a group on the Devices page, holding that device."
+	if len(b.s.Groups) > 0 {
+		groups.Title = "Groups"
+		groups.Note = "Each " + b.name + " group with devices in it becomes a group on the Devices page, holding those devices."
+	}
+	made := map[string]int{} // source group name -> index in Plan.Groups, or -1
 
 	byMAC := map[string]string{}
 	for _, l := range b.s.StaticLeases {
@@ -845,7 +873,7 @@ func (b *builder) devicesAndGroups() {
 						continue
 					}
 				}
-				devs.Skipped = append(devs.Skipped, Item{Text: c.Name + " (" + id + ")", Detail: "DNServ sees addresses, not MAC addresses. Give the device a fixed address in your router, then name it on the Devices page."})
+				devs.Skipped = append(devs.Skipped, Item{Text: c.Name + " (" + id + ")", Detail: "A device in DNServ needs an IP address. Give it a fixed address in your router, then name it on the Devices page, where it can also follow its hardware address."})
 			} else if cid := strings.ToLower(id); store.ValidClientID(cid) {
 				ids = append(ids, cid)
 			} else {
@@ -856,6 +884,10 @@ func (b *builder) devicesAndGroups() {
 		di := -1
 		if len(addrs)+len(ids) > 0 {
 			di = addDevice(c.Name, addrs, ids, from)
+		}
+		if c.Group != "" {
+			b.sourceGroup(c, di, groups, made, groupNames)
+			continue
 		}
 
 		// Its own settings become a group.
@@ -937,6 +969,73 @@ func (b *builder) devicesAndGroups() {
 	}
 }
 
+// sourceGroup puts a client's device in the group made for the source's
+// group c.Group, making it the first time.
+func (b *builder) sourceGroup(c Client, di int, sec *Section, made map[string]int, names map[string]bool) {
+	var sg *Group
+	for i := range b.s.Groups {
+		if b.s.Groups[i].Name == c.Group {
+			sg = &b.s.Groups[i]
+			break
+		}
+	}
+	if sg == nil {
+		return
+	}
+	name := clipName(sg.Name)
+	text := name
+	if sg.Why != "" {
+		text += ": " + sg.Why
+	}
+	who := clipName(c.Name)
+	if di < 0 {
+		sec.Skipped = append(sec.Skipped, Item{Text: who + " (" + name + ")", Detail: "The device has no address DNServ can use."})
+		return
+	}
+	if d := b.p.Devices[di]; d.Existing != "" {
+		if old := b.st.Devices[d.Existing]; old != nil && old.Group != "" {
+			sec.Skipped = append(sec.Skipped, Item{Text: who + " (" + name + ")", Detail: old.Name + " is already in a DNServ group."})
+			return
+		}
+	}
+	gi, ok := made[sg.Name]
+	if !ok {
+		gi = -1
+		switch {
+		case len(sg.Rules) > store.MaxGroupRules:
+			sec.Skipped = append(sec.Skipped, Item{Text: text, Detail: fmt.Sprintf("More than %d rules.", store.MaxGroupRules)})
+		case names[strings.ToLower(name)]:
+			sec.Have = append(sec.Have, Item{Text: text, Detail: "There's already a group with this name."})
+		case b.skip("groups:" + name):
+		default:
+			g := GroupPlan{ItemID: "groups:" + name, Name: name, Rules: slices.Clone(sg.Rules)}
+			if sg.Lists != nil {
+				g.ListMode, g.Lists = "choose", slices.Clone(sg.Lists)
+			}
+			if sg.NoHousehold {
+				g.HouseholdRules = "off"
+			}
+			names[strings.ToLower(name)] = true
+			b.p.Groups = append(b.p.Groups, g)
+			gi = len(b.p.Groups) - 1
+			sec.Items = append(sec.Items, Item{ID: g.ItemID, Text: text})
+		}
+		made[sg.Name] = gi
+	}
+	if gi < 0 {
+		return
+	}
+	b.p.Devices[di].Group = gi
+	for i := range sec.Items {
+		if sec.Items[i].ID == b.p.Groups[gi].ItemID {
+			if sec.Items[i].Detail != "" {
+				sec.Items[i].Detail += ", "
+			}
+			sec.Items[i].Detail += who
+		}
+	}
+}
+
 func hasSchedule(raw json.RawMessage) bool {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil {
@@ -956,7 +1055,7 @@ func (b *builder) other() {
 	sec.Default = false
 	note := func(text, detail string) { sec.Skipped = append(sec.Skipped, Item{Text: text, Detail: detail}) }
 	if b.s.DHCPEnabled {
-		note("AdGuard Home is handing out addresses (DHCP)", "DNServ doesn't do DHCP. Turn DHCP back on in your router before you switch AdGuard Home off, or devices will lose their connection.")
+		note(b.name+" is handing out addresses (DHCP)", "DNServ doesn't do DHCP. Turn DHCP back on in your router before you switch "+b.name+" off, or devices will lose their connection.")
 	}
 	if b.s.SafeBrowsing {
 		note("Safe browsing", "DNServ doesn't use AdGuard's lookup service. Tick Extra malware and phishing protection under Settings → Filtering to block scam and malware sites.")
@@ -983,17 +1082,17 @@ func (b *builder) other() {
 		note(fmt.Sprintf("Upstream servers for %d devices", own), "Every device uses the same upstream in DNServ.")
 	}
 	if !b.s.FilteringEnabled && len(b.s.Filters) > 0 {
-		note("Filtering is turned off in AdGuard Home", "Lists are still imported, and DNServ keeps filtering on.")
+		note("Filtering is turned off in "+b.name, "Lists are still imported, and DNServ keeps filtering on.")
 	}
 	if b.s.AutoClients > 0 {
 		names := "names"
 		if b.s.AutoClients == 1 {
 			names = "name"
 		}
-		note(fmt.Sprintf("%d device %s AdGuard Home found by itself", b.s.AutoClients, names), "DNServ asks your router for names instead (Router for device names, above).")
+		note(fmt.Sprintf("%d device %s %s found by itself", b.s.AutoClients, names, b.name), "DNServ asks your router for names instead (Router for device names, above).")
 	}
 	if len(b.s.Missing) > 0 {
-		note("Couldn't read: "+strings.Join(b.s.Missing, ", "), "This version of AdGuard Home doesn't offer them, or the account can't see them.")
+		note("Couldn't read: "+strings.Join(b.s.Missing, ", "), "This version of "+b.name+" doesn't offer them, or the account can't see them.")
 	}
 	note("Query log and statistics", "History starts fresh in DNServ.")
 }

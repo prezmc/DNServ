@@ -139,7 +139,7 @@ step('every page opens without errors', async () => {
   const pages = [['', 'Dashboard'], ['devices', 'Devices & groups'], ['analytics', 'Analytics'], ['performance', 'Performance'], ['traffic', 'Traffic map'], ['security', 'Security'], ['reports', 'Device reports'], ['queries', 'Query log'],
     ['blocklists', 'Blocklists'], ['services', 'Blocked services'], ['rules', 'Custom rules'], ['upstream', 'Upstream & cache'], ['risk', 'Risk scoring'], ['general', 'General'],
     ['names', 'Local names'], ['settings', 'Settings'], ['users', 'Users'], ['cluster', 'Servers'], ['backups', 'Backups & restore'], ['updates', 'Updates'],
-    ['import', 'Import from AdGuard Home'], ['audit', 'Audit log'], ['account', 'Your account']];
+    ['import', 'Import settings'], ['audit', 'Audit log'], ['account', 'Your account']];
   for (const [hash, title] of pages) {
     await go(hash);
     await heading(title).waitFor();
@@ -588,6 +588,71 @@ step('a group uses its own blocklists and targeted custom rules', async () => {
     await page.locator('.card', { hasText: 'Give some devices their own rules' }).screenshot({ path: path.join(shots, 'groups-table.png') });
     await go('rules');
     await page.locator('.card', { has: page.getByRole('heading', { name: /^Custom rules/ }) }).screenshot({ path: path.join(shots, 'custom-rules-help.png') });
+  }
+});
+
+step('import from Pi-hole: read only, preview, import, then undo in one step', async () => {
+  // A fake Pi-hole 6 that records every request.
+  const http = require('node:http');
+  const seen = [];
+  const send = (res, code, v) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
+  const ph = http.createServer((req, res) => {
+    seen.push(req.method + ' ' + req.url);
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      if (req.url === '/api/auth') {
+        if (req.method === 'GET') return send(res, 401, { session: { valid: false, totp: false } });
+        if (req.method === 'DELETE') { res.writeHead(204); return res.end(); }
+        const ok = JSON.parse(body || '{}').password === 'pihole-pw';
+        return send(res, ok ? 200 : 401, { session: { valid: ok, totp: false, sid: ok ? 'sid1' : null } });
+      }
+      if (req.headers['x-ftl-sid'] !== 'sid1') return send(res, 401, { error: { key: 'unauthorized' } });
+      const answers = {
+        '/api/info/version': { version: { core: { local: { version: 'v6.1.4' } } } },
+        '/api/lists': { lists: [] },
+        '/api/domains': { domains: [
+          { domain: 'pihole-blocked.test', type: 'deny', kind: 'exact', groups: [0], enabled: true },
+          { domain: 'teen-blocked.test', type: 'deny', kind: 'exact', groups: [5], enabled: true }] },
+        '/api/groups': { groups: [{ id: 0, name: 'Default', enabled: true }, { id: 5, name: 'Teens', enabled: true }] },
+        '/api/clients': { clients: [{ client: '127.0.0.40', comment: 'Teen laptop', groups: [0, 5] }] },
+        '/api/config': { config: { dns: { upstreams: ['127.0.0.1#5335'], hosts: ['127.0.0.41 pihole-nas.lan'], blocking: { active: true, mode: 'NULL' } }, dhcp: { active: false, hosts: [] } } },
+      };
+      if (req.method !== 'GET' || !answers[req.url]) return send(res, 404, { error: { key: 'not_found' } });
+      send(res, 200, answers[req.url]);
+    });
+  });
+  await new Promise(r => ph.listen(0, '127.0.0.1', r));
+  try {
+    const before = await api('GET', '/settings');
+    await go('import');
+    await page.getByRole('button', { name: 'Pi-hole' }).click();
+    await page.locator('#phurl').fill('http://127.0.0.1:' + ph.address().port + '/admin');
+    await page.locator('#phpass').fill('pihole-pw');
+    await page.getByRole('button', { name: 'Read settings' }).click();
+    await page.getByText('Found Pi-hole v6.1.4').waitFor();
+    // Unbound on the Pi-hole itself can't be reached from DNServ.
+    await page.getByText(/resolver on the Pi-hole machine itself/).first().waitFor({ state: 'attached' });
+    await page.getByRole('button', { name: 'Import selected' }).click();
+    await heading('Imported from Pi-hole').waitFor();
+    // The import only read from Pi-hole, and signed out again.
+    assert.ok(seen.every(r => r.startsWith('GET ') || r === 'POST /api/auth' || r === 'DELETE /api/auth'), 'Pi-hole was sent ' + seen.join(', '));
+    assert.ok(seen.includes('DELETE /api/auth'), 'signed out of Pi-hole');
+    const teen = (n) => lookup(node.dnsPort, n, 3000, '127.0.0.40');
+    await until('the imported rule to block', async () => (await lookup(node.dnsPort, 'pihole-blocked.test')).a[0] === '0.0.0.0');
+    await until('the imported group rule to block', async () => (await teen('teen-blocked.test')).a[0] === '0.0.0.0');
+    assert.notEqual((await lookup(node.dnsPort, 'teen-blocked.test')).a[0], '0.0.0.0', 'a Teens rule is for the group only');
+    assert.deepEqual((await lookup(node.dnsPort, 'pihole-nas.lan')).a, ['127.0.0.41']);
+    // Undo puts everything back.
+    await page.getByRole('button', { name: 'Undo this import' }).click();
+    await page.getByText(/Undone: settings, devices and groups/).waitFor();
+    const after = await api('GET', '/settings');
+    assert.deepEqual(after.effective.Filtering.Rules, before.effective.Filtering.Rules);
+    const devs = await api('GET', '/devices');
+    assert.ok(!devs.some(d => d.name === 'Teen laptop'), 'undo removed the imported device');
+    await until('the rule to stop blocking', async () => (await lookup(node.dnsPort, 'pihole-blocked.test')).a[0] !== '0.0.0.0');
+  } finally {
+    ph.close();
   }
 });
 
