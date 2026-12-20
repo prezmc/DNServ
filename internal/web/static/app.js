@@ -2053,7 +2053,7 @@ function macCard(m, list) {
     } catch (e) { toast(e.message, 'err'); }
   };
   const servers = m.servers || [];
-  const anyManual = servers.some(s => !s.unreachable && !s.running && s.note);
+  const anyManual = servers.some(s => !s.unreachable && !s.running && !s.direct && s.note);
   const unlinked = list.filter(d => d.id && !(d.macs || []).length && d.mac);
   const link = async () => {
     let n = 0;
@@ -2066,10 +2066,11 @@ function macCard(m, list) {
   return h('div', { class: 'card', id: 'macs' },
     h('h2', {}, 'Tell devices apart by hardware address ', h('span', { class: 'pill ' + (m.on ? 'ok' : '') }, m.on ? 'On' : 'Off')),
     h('p', { class: 'muted' }, 'DNServ normally knows a device by its IP address, so when your router gives a device a new one, its name, group and history stay with the old address. ',
-      'Turned on, a small helper next to DNServ on each server reads the server\u2019s neighbor (ARP) table, and devices are known by their hardware (MAC) address instead. ',
+      'Turned on, a small helper next to DNServ on each server reads the server\u2019s neighbor (ARP) table, and devices are known by their hardware (MAC) address instead. A server with its own address on your network (a macvlan network, as on a NAS) reads its own table and needs no helper. ',
       'It only sees devices on the same network as the server: ones behind another router keep using their IP address. Phones and laptops use a private hardware address for each Wi-Fi network, which stays the same for your network.'),
     m.on ? h('ul', { class: 'plain' }, servers.map(s => h('li', {}, h('b', {}, s.server), ': ',
       s.unreachable ? h('span', { class: 'muted' }, 'not reachable')
+        : s.direct ? [h('span', { class: 'badge ok' }, 'Sees devices directly'), ' ', h('span', { class: 'muted small' }, plural(s.own, 'address', 'addresses') + ' known. This server has its own address on your network, so it reads its own table and needs no helper.'), s.running ? [' ', h('span', { class: 'badge' }, 'Helper running'), ' ', h('span', { class: 'muted small' }, 'adds ' + plural(s.entries, 'address', 'addresses') + ' from the host')] : null]
         : s.running ? [h('span', { class: 'badge ok' }, 'Helper running'), ' ', h('span', { class: 'muted small' }, plural(s.entries, 'address', 'addresses') + ' known')]
           : [h('span', { class: 'badge warn' }, 'Helper not running'), ' ', h('span', { class: 'muted small' }, s.note || (s.helper ? 'Starting\u2026' : 'Waiting for the updater to start it\u2026'))]))) : null,
     m.on && anyManual ? h('details', { class: 'mt-s', open: true }, h('summary', {}, 'Add the helper by hand'),

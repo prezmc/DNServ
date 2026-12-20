@@ -20,6 +20,10 @@ type MACStatus struct {
 	Helper *update.NeighborsState `json:"helper,omitempty"`
 	// Note says what went wrong starting or stopping the helper.
 	Note string `json:"note,omitempty"`
+	// Direct is true when the server has its own address on the network
+	// (macvlan, ipvlan, no container) and reads its own neighbor table
+	// instead of needing the helper.
+	Direct bool `json:"direct,omitempty"`
 }
 
 // NodeMACs is one server's helper status.
