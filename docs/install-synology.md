@@ -181,7 +181,18 @@ sudo docker network rm dnserv_lan     # <project name>_lan
 
 ## Updating
 
-Over SSH, in the project folder:
+In Container Manager:
+
+1. **Project**, right-click `dnserv` > **Stop**, and wait for it to stop.
+2. Right-click it again > **Build**. This pulls the newest image and
+   starts the project with it. Your settings and history stay in the data
+   folder.
+
+Container Manager also lists new images under **Overview** (**Update
+available** > **Update**), but it only checks every so often, so a new
+version can take hours to show there.
+
+Or over SSH, in the project folder:
 
 ```bash
 cd /volume1/docker/dnserv
@@ -189,9 +200,10 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-The dashboard's one-click **Updates** needs the updater container from the
-[standard compose file](../docker-compose.yml). It hasn't been tried on a
-Synology yet, so the command above is the tested way.
+The dashboard's **Updates** page can't install updates here: that needs
+the updater container from the
+[standard compose file](../docker-compose.yml), which hasn't been tried on
+a Synology yet.
 
 ## Troubleshooting
 
