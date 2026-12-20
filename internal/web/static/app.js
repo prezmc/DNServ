@@ -2014,8 +2014,11 @@ async function devices(main) {
 }
 
 // MAC_SNIPPET adds the hardware address helper by hand, for servers
-// without the updater (which otherwise starts it).
-const MAC_SNIPPET = `  # Lets DNServ tell devices apart by hardware (MAC) address.
+// without the updater (which otherwise starts it). It shares the table
+// with DNServ through the dnserv-updater volume, which installs made from
+// a GUI or without the updater don't have yet, so it says where that goes.
+const MAC_SNIPPET = `  # 1. Under services: (use the same image as your dnserv service)
+  # Lets DNServ tell devices apart by hardware (MAC) address.
   dnserv-neighbors:
     image: ghcr.io/prezmc/dnserv:stable
     container_name: dnserv-neighbors
@@ -2029,7 +2032,14 @@ const MAC_SNIPPET = `  # Lets DNServ tell devices apart by hardware (MAC) addres
     healthcheck:
       disable: true
     volumes:
-      - dnserv-updater:/run/dnserv-updater`;
+      - dnserv-updater:/run/dnserv-updater
+
+  # 2. In the dnserv service's volumes: (skip if it's already there)
+      - dnserv-updater:/run/dnserv-updater
+
+# 3. At the end of the file, not indented: (skip if it's already there)
+volumes:
+  dnserv-updater:`;
 
 // macCard turns identifying devices by hardware address on or off, and
 // shows the helper on each server.
@@ -2063,7 +2073,7 @@ function macCard(m, list) {
         : s.running ? [h('span', { class: 'badge ok' }, 'Helper running'), ' ', h('span', { class: 'muted small' }, plural(s.entries, 'address', 'addresses') + ' known')]
           : [h('span', { class: 'badge warn' }, 'Helper not running'), ' ', h('span', { class: 'muted small' }, s.note || (s.helper ? 'Starting\u2026' : 'Waiting for the updater to start it\u2026'))]))) : null,
     m.on && anyManual ? h('details', { class: 'mt-s', open: true }, h('summary', {}, 'Add the helper by hand'),
-      h('p', { class: 'muted small' }, 'Add this to the services in that server\u2019s docker-compose.yml, then run ', h('code', {}, 'docker compose up -d'), '. It has no privileges and opens no ports; it only shares the table with DNServ through the volume DNServ already has.'),
+      h('p', { class: 'muted small' }, 'Add these three parts to that server\u2019s docker-compose.yml, then run ', h('code', {}, 'docker compose up -d'), ' (in Container Manager or Portainer: stop the project, edit it, then build and start it again). It has no privileges and opens no ports; it only shares the table with DNServ through the ', h('code', {}, 'dnserv-updater'), ' volume, which the standard compose file already gives DNServ.'),
       h('pre', { class: 'code small' }, MAC_SNIPPET),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: (ev) => navigator.clipboard.writeText(MAC_SNIPPET).then(() => { ev.target.textContent = 'Copied'; }) }, 'Copy'))) : null,
     m.on && unlinked.length && can('devices.manage') ? h('p', {}, plural(unlinked.length, 'named device has', 'named devices have') + ' no hardware address saved yet. ',

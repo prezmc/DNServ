@@ -104,7 +104,8 @@ container and run the same command again. The data volume keeps everything.
 
 The same image is on Docker Hub as `prezmcmahon/dnserv` (same tags). For
 installing from Portainer, Unraid, Synology or TrueNAS, see
-[Installing from a GUI](docker-hub.md).
+[Installing from a GUI](docker-hub.md). On a Synology NAS, follow the
+[Synology guide](install-synology.md).
 
 ## The dashboard
 

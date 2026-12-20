@@ -76,9 +76,13 @@ on the same image.
 
 #### Without the updater
 
-If you removed the updater, add the helper to that server's
-`docker-compose.yml` (the Devices page has the same snippet with a Copy
-button) and run `docker compose up -d`:
+If you removed the updater, or installed from a GUI (Synology, Portainer,
+Unraid), add the helper to that server's `docker-compose.yml` (the Devices
+page has the same snippet with a Copy button) and run
+`docker compose up -d`. Use the same image as your `dnserv` service. The
+helper shares its table through the `dnserv-updater` volume, so the
+`dnserv` service needs that volume too, and the file needs it under
+`volumes:` at the end (the standard compose file already has both):
 
 ```yaml
   # Lets DNServ tell devices apart by hardware (MAC) address.
@@ -96,7 +100,17 @@ button) and run `docker compose up -d`:
       disable: true
     volumes:
       - dnserv-updater:/run/dnserv-updater
+
+  # In the dnserv service's volumes (skip if it's already there):
+      - dnserv-updater:/run/dnserv-updater
+
+# At the end of the file (skip if it's already there):
+volumes:
+  dnserv-updater:
 ```
+
+On a Synology, see the [Synology guide](install-synology.md), whose
+compose file includes the helper.
 
 A helper added by hand is kept up to date by the updater (if you add one
 later) but never removed by it.

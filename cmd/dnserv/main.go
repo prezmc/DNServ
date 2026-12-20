@@ -167,6 +167,9 @@ func run() error {
 	}
 	var up atomic.Pointer[resolverSet]
 	up.Store(first)
+	// DNServ's own downloads fall back to this upstream path when the
+	// container's DNS fails (cmd/dnserv/selfdns.go).
+	installSelfDNS(func() server.Resolver { return up.Load().resolver }, log)
 	defer func() { stop(); up.Load().close(nil) }() // stop Unbound on any exit path
 
 	// Cache, warmed from disk.

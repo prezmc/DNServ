@@ -61,7 +61,10 @@ devices always ask for DNS on port 53.
 | `/data` | a folder such as `/mnt/user/appdata/dnserv` or a named volume `dnserv-data` | **Yes.** Settings, users, lists and history live here. Without it, you start from scratch on every update |
 
 Any folder works, whoever owns it: at start DNServ gives the folder to its
-own user (ID 65532) and then stops running as root. If your system starts
+own user (ID 65532) and then stops running as root. If that user still
+can't write there (a NAS share with its own access list), DNServ keeps
+running as root and says so in its log. The folder must already exist on
+a NAS, and paths are case-sensitive. If your system starts
 containers as a fixed user instead (a "PUID" or "User" field), leave that
 empty, or set it to `65532` and make sure that ID can write to the folder.
 
@@ -77,8 +80,11 @@ Only `TZ` is worth setting for most people. All of these are optional.
 
 ### 5. Network and restart
 
-- **Network:** use the normal **bridge** network (or a macvlan / `br0`
-  network with its own IP). No privileged mode or extra capabilities.
+- **Network:** the normal **bridge** network works, but on most NAS
+  systems it hides your devices: every lookup looks like it came from
+  Docker's gateway (such as `172.20.0.1`), so per-device names, groups and
+  history can't work. To see each device, give the container its own IP
+  on a macvlan / `br0` network. No privileged mode or extra capabilities.
   Avoid **host** networking: the container runs as a normal user and
   can't open port 53 directly on the host.
 - **Restart policy:** `unless-stopped` (or "Always").
@@ -99,9 +105,12 @@ Only `TZ` is worth setting for most people. All of these are optional.
 - **Unraid:** Unraid's own web page uses ports 80/443, so map container
   443 to e.g. 8443, or give the container its own IP on the `br0` network
   (then all ports stay as they are). Use `/mnt/user/appdata/dnserv` for `/data`.
-- **Synology (Container Manager):** port 53 is taken if the Synology "DNS
-  Server" package is installed; uninstall it first. DSM uses 443, so map
-  443 to another port. Put `/data` in a folder under `/volume1/docker/dnserv`.
+- **Synology (Container Manager):** follow the step-by-step
+  [Synology guide](https://github.com/prezmc/DNServ/blob/main/docs/install-synology.md). In short: create the data folder in File
+  Station first (paths are case-sensitive), and give DNServ its own IP on
+  a macvlan network so it sees each device. On the bridge network DSM
+  already holds 8080 and 443 (map them to e.g. 8090 and 8443) and every
+  lookup looks like it came from Docker's gateway.
 - **Portainer:** use **Stacks > Add stack** and paste the compose file
   linked above. That also gives you one-click updates.
 - **TrueNAS SCALE:** use **Apps > Discover > Custom App** (or Install via
