@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/prezmc/dnserv/internal/adguard"
@@ -80,9 +82,17 @@ func ReadTeleporterRaw(data []byte, name string) (r *Raw, err error) {
 	return nil, ErrNotTeleporter
 }
 
+// clip keeps a file name to n printable characters, as it's shown on the
+// page and written to the log.
 func clip(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == utf8.RuneError || !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n])
 	}
 	return s
 }

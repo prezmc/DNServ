@@ -142,9 +142,12 @@ func TestTeleporterV5(t *testing.T) {
 		"dnsmasq.d/04-pihole-static-dhcp.conf":  "dhcp-host=aa:bb:cc:dd:ee:01,192.168.1.40,printer\n",
 		"../../etc/passwd":                      "root:x:0:0",
 	})
-	s, err := ReadTeleporter(data, "pi-hole-teleporter.tar.gz")
+	s, err := ReadTeleporter(data, "C:\\Users\\x\\pi-hole-teleporter\n.tar.gz")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if s.Source != "Teleporter file pi-hole-teleporter.tar.gz" {
+		t.Errorf("source %q", s.Source)
 	}
 	if s.Version != "5" || len(s.Filters) != 1 || s.Filters[0].Name != "" {
 		t.Errorf("lists %+v", s.Filters)
