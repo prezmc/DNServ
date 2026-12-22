@@ -55,8 +55,14 @@ blocklist table (press Save to apply); unticking removes them, keeping any
 list another ticked category also uses. Categories stack on top of the
 protection level, and each list stays an ordinary row you can switch off,
 rename or remove. A category shows as ticked while all its lists are present
-and on. The setup wizard offers the same categories. The catalog is
-`filter.Bundles` (`GET /api/v1/lists/bundles`).
+and on. The setup wizard offers the same categories. Each category's **i**
+button lists where its lists come from: who maintains each one, what it
+covers, and links to the project and the list. The catalog is
+`filter.Bundles` (`GET /api/v1/lists/bundles`). When DNServ replaces a list
+in the catalog (as with Perflyst's Smart TV list, which moved from the
+AdGuard copy `SmartTV-AGH.txt` to the maintained `SmartTV.txt`), servers
+that already had the old address switch to the new one by themselves
+(`store.MovedLists`).
 
 ## Device groups
 

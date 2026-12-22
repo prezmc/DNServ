@@ -2,9 +2,13 @@ package filter
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -18,13 +22,21 @@ import (
 //   - "list": a date in the list's own header (! Last modified: …,
 //     # Date: …, ! Version: 2026.1112.1021.44 and the like);
 //   - "server": the Last-Modified header the list's server sent;
-//   - "seen": when a download first brought different contents.
+//   - "seen": when a download first brought different contents;
+//   - "repo": for a file served from a GitHub project, the time of the
+//     last commit that changed it. Headers are often left alone when the
+//     rules change, so this catches lists whose header date is old.
 
 // changeInfo is kept next to each downloaded list.
 type changeInfo struct {
 	SHA256 string    `json:"sha256"`
 	Seen   time.Time `json:"seen,omitzero"`   // when these contents first arrived, if they replaced others
 	Server time.Time `json:"server,omitzero"` // the server's Last-Modified
+	// Repo is the last commit to the file on GitHub, looked up for the
+	// contents with SHA-256 RepoSHA; RepoTried is when a lookup last failed.
+	Repo      time.Time `json:"repo,omitzero"`
+	RepoSHA   string    `json:"repo_sha,omitempty"`
+	RepoTried time.Time `json:"repo_tried,omitzero"`
 }
 
 func changePath(listPath string) string { return listPath + ".changed.json" }
@@ -58,6 +70,10 @@ func noteCopy(listPath, oldSHA string, server time.Time) {
 	if !server.IsZero() {
 		ci.Server = server.UTC()
 	}
+	writeChange(listPath, ci)
+}
+
+func writeChange(listPath string, ci changeInfo) {
 	if b, err := json.Marshal(ci); err == nil {
 		_ = os.WriteFile(changePath(listPath), b, 0o600)
 	}
@@ -85,6 +101,7 @@ func listChanged(listPath string) (time.Time, string) {
 	ci := readChange(listPath)
 	consider(ci.Server, "server")
 	consider(ci.Seen, "seen")
+	consider(ci.Repo, "repo")
 	return best, from
 }
 
@@ -168,4 +185,92 @@ func parseListDate(v string, version bool) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// githubAPI is where commit dates are looked up (a test points it at a
+// local server).
+var githubAPI = "https://api.github.com"
+
+// githubFile splits a raw.githubusercontent.com address into the commits
+// lookup for that file.
+func githubFile(src string) (string, bool) {
+	u, err := url.Parse(src)
+	if err != nil || !strings.EqualFold(u.Host, "raw.githubusercontent.com") {
+		return "", false
+	}
+	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+	if len(parts) >= 6 && parts[2] == "refs" && parts[3] == "heads" {
+		parts = append(parts[:2], parts[4:]...)
+	}
+	if len(parts) < 4 {
+		return "", false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return "", false
+		}
+	}
+	q := url.Values{"path": {strings.Join(parts[3:], "/")}, "sha": {parts[2]}, "per_page": {"1"}}
+	return githubAPI + "/repos/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/commits?" + q.Encode(), true
+}
+
+// noteRepoDate looks up when a GitHub-hosted list's file last changed in
+// its project, once per new version of the list. A failed lookup (GitHub
+// allows 60 an hour without a key) is tried again after 12 hours.
+func (e *Engine) noteRepoDate(ctx context.Context, src, listPath string) {
+	api, ok := githubFile(DownloadURL(src))
+	if !ok {
+		return
+	}
+	ci := readChange(listPath)
+	if ci.SHA256 == "" || ci.RepoSHA == ci.SHA256 {
+		return // nothing saved, or already looked up for this version
+	}
+	if !ci.RepoTried.IsZero() && time.Since(ci.RepoTried) < 12*time.Hour {
+		return // the last lookup failed recently
+	}
+	t, err := e.lastCommit(ctx, api)
+	if err != nil {
+		if e.log != nil {
+			e.log.Debug("list commit date", "list", src, "err", err)
+		}
+		ci.RepoTried = time.Now().UTC()
+		writeChange(listPath, ci)
+		return
+	}
+	ci.Repo, ci.RepoSHA, ci.RepoTried = t.UTC(), ci.SHA256, time.Time{}
+	writeChange(listPath, ci)
+}
+
+func (e *Engine) lastCommit(ctx context.Context, api string) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	req.Header.Set("User-Agent", "DNServ")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return time.Time{}, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var out []struct {
+		Commit struct {
+			Committer struct {
+				Date time.Time `json:"date"`
+			} `json:"committer"`
+		} `json:"commit"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return time.Time{}, err
+	}
+	if len(out) == 0 || out[0].Commit.Committer.Date.IsZero() {
+		return time.Time{}, errors.New("no commits for the file")
+	}
+	return out[0].Commit.Committer.Date, nil
 }

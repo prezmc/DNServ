@@ -249,6 +249,21 @@ step('the protection level can be changed after setup', async () => {
   assert.ok((await urls()).includes(node.listURL), 'other lists stay');
 });
 
+step('a category explains where its lists come from', async () => {
+  await go('blocklists');
+  const card = page.locator('.bundle').filter({ hasText: 'Smart TV tracking' });
+  const tick = card.locator('input[data-bundle=smarttv]');
+  const was = await tick.isChecked();
+  await card.getByRole('button', { name: /Where the Smart TV tracking lists come from/ }).click();
+  const d = page.locator('dialog[open]');
+  await d.getByRole('heading', { name: /Smart TV tracking: where the lists come from/ }).waitFor();
+  assert.equal(await d.locator('.bundle-src li').count(), 5, 'one entry per list');
+  assert.ok(await d.getByRole('link', { name: 'The list' }).evaluateAll(as => as.some(a => a.href.endsWith('/Perflyst/PiHoleBlocklist/master/SmartTV.txt'))), 'links the current Perflyst list');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'bundle-info.png') });
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  assert.equal(await tick.isChecked(), was, 'the info button does not tick the category');
+});
+
 step('local names answer on DNS', async () => {
   await go('names');
   await page.fill('#rn', 'nas.home');

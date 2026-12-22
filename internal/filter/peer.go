@@ -118,6 +118,7 @@ func (e *Engine) fetchFromPeer(ctx context.Context, p Peer, src, want string) er
 		return err
 	}
 	noteCopy(dst, old, time.Time{}) // also writes the SHA-256 sidecar
+	e.noteRepoDate(ctx, src, dst)
 	return nil
 }
 

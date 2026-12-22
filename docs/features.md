@@ -277,8 +277,9 @@ Everything DNServ does today, in more detail than the README.
   beat; Block and Allow act on the name.
 - **When a list last changed.** The Lists page shows when each list was
   downloaded and when its owner last changed it (from the list's own
-  header date, the server's Last-Modified, or the first download with new
-  contents), and flags lists that haven't changed in six months.
+  header date, the server's Last-Modified, the first download with new
+  contents, or for lists hosted on GitHub the last commit to the file, so a
+  header that was never updated doesn't make a list look abandoned), and flags lists that haven't changed in six months.
 - **Traffic map.** A Dashboard card draws every lookup as a flow: the
   busiest devices, the DNS server that answered, how it was answered (cache,
   each upstream server, blocked, local names) and the services the lookups
