@@ -456,6 +456,7 @@ func (s *Store) applyAt(index uint64, c Command) (any, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
+	next.moveLists() // a restored version or backup may hold old addresses
 	summary := ""
 	if entry != nil {
 		summary = entry.Summary
@@ -595,6 +596,7 @@ func (st *State) fillMaps() {
 	if st.Cluster.JoinCodes == nil {
 		st.Cluster.JoinCodes = map[string]*JoinCode{}
 	}
+	st.moveLists()
 }
 
 // UserByName finds a user by username (case-insensitive).

@@ -1107,7 +1107,7 @@ function serversCard(sum, s) {
 // when a list looks abandoned.
 function listChangedCell(l) {
   if (!l.changed) return h('td', { class: 'muted nowrap', title: 'The list doesn’t say, and no new version has arrived since DNServ started keeping track.' }, 'not known yet');
-  const how = { list: 'From the date in the list itself.', server: 'From the date the list’s server gave.', seen: 'When a download first brought new contents.' }[l.changed_from] || '';
+  const how = { list: 'From the date in the list itself.', server: 'From the date the list’s server gave.', seen: 'When a download first brought new contents.', repo: 'When the file last changed in its GitHub project.' }[l.changed_from] || '';
   const days = (Date.now() - new Date(l.changed).getTime()) / 86400000;
   return h('td', { class: 'nowrap', title: how },
     days > 180 ? h('span', { class: 'badge warn', title: how + ' Not changed in over 6 months: it may no longer be maintained.' }, ago(l.changed)) : ago(l.changed));
@@ -2318,10 +2318,12 @@ function bundlePicker(editor, on) {
   };
   loadBundles().then((bs) => {
     all = bs;
-    box.replaceChildren(...bs.map(b => h('label', { class: 'choice', title: b.lists.map(l => l.name).join(', ') },
-      h('input', { type: 'checkbox', 'data-bundle': b.id, onchange: (ev) => toggle(b, ev.target.checked) }),
-      h('span', {}, h('b', {}, b.name), h('span', { class: 'muted small' }, b.about + ' ' + (b.lists.length === 1 ? '1 list.' : b.lists.length + ' lists.')),
-        b.warning ? h('span', { class: 'small warn-text' }, ' ' + b.warning) : null))));
+    box.replaceChildren(...bs.map(b => h('div', { class: 'bundle' },
+      h('label', { class: 'choice' },
+        h('input', { type: 'checkbox', 'data-bundle': b.id, onchange: (ev) => toggle(b, ev.target.checked) }),
+        h('span', {}, h('b', {}, b.name), h('span', { class: 'muted small' }, b.about + ' ' + (b.lists.length === 1 ? '1 list.' : b.lists.length + ' lists.')),
+          b.warning ? h('span', { class: 'small warn-text' }, ' ' + b.warning) : null)),
+      h('button', { type: 'button', class: 'bundle-info', 'aria-label': 'Where the ' + b.name + ' lists come from', title: 'Where these lists come from', onclick: () => bundleSources(b) }, 'i'))));
     sync();
   }).catch(e => fill(box, h('p', { class: 'muted small' }, "Couldn't load the categories: " + e.message)));
   if (editor) {
@@ -2330,6 +2332,24 @@ function bundlePicker(editor, on) {
   }
   box.read = () => all.filter(b => box.querySelector(`[data-bundle="${b.id}"]`)?.checked).flatMap(b => b.lists);
   return box;
+}
+
+// bundleSources explains where a category's lists come from: who keeps
+// each one, what it covers, and links to its project and the list itself.
+function bundleSources(b) {
+  dialog(b.name + ': where the lists come from', [
+    h('p', { class: 'muted' }, 'Ticking this category adds ' + (b.lists.length === 1 ? 'this list' : 'these ' + b.lists.length + ' lists') +
+      ' to your blocklists. Each is kept by its own maintainer; DNServ downloads the latest copy on its usual schedule. The Blocklists table shows when each one last changed.'),
+    h('ul', { class: 'bundle-src' }, b.lists.map(l => h('li', {},
+      h('b', {}, l.name),
+      l.covers ? h('span', { class: 'small' }, l.covers) : null,
+      h('span', { class: 'muted small' },
+        l.by ? 'Kept by ' + l.by + '. ' : '',
+        l.home ? h('a', { href: l.home, target: '_blank', rel: 'noopener' }, 'Project page') : null,
+        l.home ? ' · ' : '',
+        h('a', { href: l.url, target: '_blank', rel: 'noopener' }, 'The list'))))),
+    h('div', { class: 'actions' }, h('button', { type: 'button', onclick: (ev) => ev.target.closest('dialog').close() }, 'Close')),
+  ]);
 }
 
 // servicePicker shows the blocked services, one row per category with a

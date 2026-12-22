@@ -387,5 +387,6 @@ func (e *Engine) download(ctx context.Context, src, dst string) error {
 		return err
 	}
 	noteCopy(dst, old, lastModified(resp.Header))
+	e.noteRepoDate(ctx, src, dst)
 	return nil
 }

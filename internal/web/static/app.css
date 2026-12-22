@@ -612,6 +612,14 @@ dialog.slow select { width: auto; display: inline-block; margin: 0 .2rem; paddin
 .key.fill-stale { background: color-mix(in srgb, var(--s-3) 45%, var(--code)); }
 .key.fill-old { background: color-mix(in srgb, var(--muted) 40%, var(--code)); }
 .bundles { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.bundle { position: relative; display: flex; }
+.bundle > .choice { flex: 1; padding-right: 2.4rem; }
+.bundle-info {
+  position: absolute; top: .55rem; right: .55rem; width: 1.6rem; height: 1.6rem; padding: 0; border-radius: 50%;
+  font: italic 600 .85rem/1 Georgia, serif; display: grid; place-items: center;
+}
+.bundle-src { list-style: none; padding: 0; margin: .5rem 0 1rem; display: grid; gap: .8rem; }
+.bundle-src li { display: grid; gap: .15rem; }
 
 .dev-search-row { gap: .75rem; flex-wrap: wrap; margin-bottom: .6rem; }
 .dev-search-row .dev-search { flex: 1 1 16rem; max-width: 26rem; margin: 0; }
