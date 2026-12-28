@@ -288,6 +288,19 @@ func TestLoginThrottle(t *testing.T) {
 	c.want(429, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": pw}, nil)
 }
 
+// A username far longer than any real one gets the usual answers: wrong
+// password, then the wait.
+func TestLoginThrottleLongUsername(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	c := e.client()
+	long := map[string]string{"username": strings.Repeat("x", 500_000), "password": "wrong password!!"}
+	for range 5 {
+		c.want(401, "POST", "/api/v1/auth/login", long, nil)
+	}
+	c.want(429, "POST", "/api/v1/auth/login", long, nil)
+}
+
 func TestCrossOriginBlocked(t *testing.T) {
 	e := newEnv(t)
 	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/auth/login", bytes.NewReader([]byte(`{"username":"a","password":"b"}`)))

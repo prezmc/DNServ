@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -140,6 +142,57 @@ func TestThrottle(t *testing.T) {
 	th.Succeed("k")
 	if ok, _ := th.Allowed("k"); !ok {
 		t.Fatal("still blocked after success")
+	}
+}
+
+// The throttle stays small whatever is typed as a username and however many
+// addresses try, and still remembers who is blocked.
+func TestThrottleBounded(t *testing.T) {
+	th := NewThrottle()
+	now := time.Unix(1_700_000_000, 0)
+	th.now = func() time.Time { return now }
+
+	// A very long key is counted and blocked like any other, but not kept.
+	long := "u:" + strings.Repeat("x", 1<<20)
+	for range 5 {
+		th.Fail(long)
+	}
+	if ok, _ := th.Allowed(long); ok {
+		t.Fatal("a long key isn't throttled")
+	}
+	if ok, _ := th.Allowed(long + "y"); !ok {
+		t.Fatal("a different long key is blocked too")
+	}
+	for k := range th.m {
+		if len(k) > maxThrottleKey {
+			t.Fatalf("kept a key of %d bytes", len(k))
+		}
+	}
+	th.Succeed(long)
+	if ok, _ := th.Allowed(long); !ok {
+		t.Fatal("a long key is still blocked after success")
+	}
+
+	// Someone blocked stays blocked while many other keys fail once.
+	for range 9 {
+		th.Fail("u:admin")
+	}
+	for i := range 3 * maxThrottleKeys {
+		th.Fail("ip:" + strconv.Itoa(i))
+		if len(th.m) > maxThrottleKeys {
+			t.Fatalf("%d keys kept, want at most %d", len(th.m), maxThrottleKeys)
+		}
+	}
+	if ok, _ := th.Allowed("u:admin"); ok {
+		t.Fatal("a spray of other keys lifted the block")
+	}
+	// The newest failures are still counted.
+	last := "ip:" + strconv.Itoa(3*maxThrottleKeys-1)
+	for range 4 {
+		th.Fail(last)
+	}
+	if ok, _ := th.Allowed(last); ok {
+		t.Fatal("not blocked after 5 failures when the throttle is full")
 	}
 }
 

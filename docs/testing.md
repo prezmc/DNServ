@@ -40,7 +40,7 @@ lab.
 | Passkeys: add, sign in alone or instead of the code, rename, remove | `api.TestPasskeys`, `api.TestRPCandidates` | add a passkey, then sign in with it | |
 | Roles and permissions, API tokens | `api.TestRolesTokensAndSettings`, `api.TestPausePermissions` | a viewer can only look | |
 | User admin: passwords, reset two-factor, delete, sessions, tokens | `api.TestUserAdministration`, `api.TestPasswordChangeEndsOtherSessions` | a viewer signs in | |
-| Sign-in throttling, cross-origin requests refused | `api.TestLoginThrottle`, `api.TestCrossOriginBlocked`, `auth.TestThrottle` | | |
+| Sign-in throttling, cross-origin requests refused | `api.TestLoginThrottle`, `api.TestLoginThrottleLongUsername`, `api.TestCrossOriginBlocked`, `auth.TestThrottle`, `auth.TestThrottleBounded` | | |
 | Audit log | `api.TestRolesTokensAndSettings` | every page opens | |
 | **DNS** | | | |
 | Forwarding, cache, serve-stale, prefetch | `server.TestForwardAndCache`, `server.TestServeStaleWhenUpstreamFails`, `cache.*` | DNS answers through the fake upstream | yes |
