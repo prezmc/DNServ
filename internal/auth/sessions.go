@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -252,12 +253,18 @@ func truncate(s string, n int) string {
 // Throttle slows down repeated failed logins per key (username and client
 // IP are both used as keys): after 5 failures in 15 minutes each further
 // attempt is refused for an exponentially growing delay, capped at 15
-// minutes.
+// minutes. Its memory is bounded: anyone who can reach the sign-in page
+// chooses the keys.
 type Throttle struct {
 	mu  sync.Mutex
 	m   map[string]*attempts
 	now func() time.Time
 }
+
+const (
+	maxThrottleKeys = 10_000
+	maxThrottleKey  = 300 // bytes; the longest username (64 characters) fits
+)
 
 type attempts struct {
 	fails   int
@@ -268,8 +275,18 @@ type attempts struct {
 // NewThrottle creates a throttle.
 func NewThrottle() *Throttle { return &Throttle{m: map[string]*attempts{}, now: time.Now} }
 
+// throttleKey is what key is kept under: the key itself, or its hash when
+// it's longer than any real username or address.
+func throttleKey(key string) string {
+	if len(key) <= maxThrottleKey {
+		return key
+	}
+	return "sha256:" + HashToken(key)
+}
+
 // Allowed reports whether key may try now, and if not, for how long.
 func (t *Throttle) Allowed(key string) (bool, time.Duration) {
+	key = throttleKey(key)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a, ok := t.m[key]
@@ -284,6 +301,7 @@ func (t *Throttle) Allowed(key string) (bool, time.Duration) {
 
 // Fail records a failure.
 func (t *Throttle) Fail(key string) {
+	key = throttleKey(key)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -297,17 +315,48 @@ func (t *Throttle) Fail(key string) {
 		d := time.Second << min(a.fails-5, 10)
 		a.blocked = now.Add(min(d, 15*time.Minute))
 	}
-	if len(t.m) > 10_000 { // bound memory under a spray attack
-		for k, v := range t.m {
-			if now.Sub(v.first) > 15*time.Minute {
-				delete(t.m, k)
-			}
+	if len(t.m) > maxThrottleKeys {
+		t.prune(now)
+	}
+}
+
+// prune makes room: it drops keys that no longer matter, then, if that
+// isn't enough, a tenth of the rest, so it doesn't run on every failure.
+// Blocked keys go last, the longest blocked last of all.
+func (t *Throttle) prune(now time.Time) {
+	keys := make([]string, 0, len(t.m))
+	for k, v := range t.m {
+		if now.Sub(v.first) > 15*time.Minute && !v.blocked.After(now) {
+			delete(t.m, k)
+		} else {
+			keys = append(keys, k)
 		}
+	}
+	keep := maxThrottleKeys * 9 / 10
+	if len(keys) <= keep {
+		return
+	}
+	slices.SortFunc(keys, func(x, y string) int {
+		a, b := t.m[x], t.m[y]
+		if ab, bb := a.blocked.After(now), b.blocked.After(now); ab || bb {
+			if ab != bb {
+				if ab {
+					return 1
+				}
+				return -1
+			}
+			return a.blocked.Compare(b.blocked)
+		}
+		return a.first.Compare(b.first)
+	})
+	for _, k := range keys[:len(keys)-keep] {
+		delete(t.m, k)
 	}
 }
 
 // Succeed clears a key.
 func (t *Throttle) Succeed(key string) {
+	key = throttleKey(key)
 	t.mu.Lock()
 	delete(t.m, key)
 	t.mu.Unlock()
